@@ -10,5 +10,6 @@ class Settings:
     GITHUB_API_URL = os.getenv("GITHUB_API_URL", "https://api.github.com")
     GITHUB_API_VERSION = os.getenv("GITHUB_API_VERSION", "2022-11-28")
     BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000")
+    FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:8501")
 
 settings = Settings()
