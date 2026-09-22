@@ -89,5 +89,22 @@ else:
         st.write(f"**Default branch:** {selected_repo['default_branch']}")
 
         if st.button("🔍 Analyze Repository"):
-            st.success(f"Ready to analyze {selected_repo['full_name']}")
-            st.json(selected_repo)
+            with st.spinner(f"Analyzing {selected_repo['full_name']}... this may take a moment."):
+                try:
+                    response = requests.post(
+                        f"{BACKEND_URL}/github/analyze",
+                        json={
+                            "session_id": st.session_state.session_id,
+                            "repository_id": selected_repo["id"]
+                        },
+                        timeout=180
+                    )
+                    
+                    if response.status_code == 200:
+                        analysis_data = response.json()
+                        st.success("Analysis complete!")
+                        st.json(analysis_data)
+                    else:
+                        st.error(f"Analysis failed: {response.text}")
+                except Exception as e:
+                    st.error(f"Error communicating with backend: {e}")
