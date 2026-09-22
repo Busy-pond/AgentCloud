@@ -1,4 +1,4 @@
-*.cpython-313.pyc
+*.cpython-*.pyc
 # Virtual environments
 venv/
 venv311/
