@@ -18,27 +18,22 @@ class FrontendAnalyzer:
 
     def analyze(self) -> dict:
 
-        package_files = list(
-            self.repository_root.rglob(
-                "package.json"
-            )
-        )
+        package_files = []
+        for path in self.repository_root.rglob("package.json"):
+            relative = path.relative_to(self.repository_root)
+            if any(part in {"node_modules", ".venv", "venv", ".git", "dist", "build"} for part in relative.parts):
+                continue
+            package_files.append(path)
 
         for package_file in package_files:
 
             try:
 
-                with package_file.open(
-                    "r",
-                    encoding="utf-8"
-                ) as file:
+                with package_file.open("r", encoding="utf-8") as file:
 
                     package = json.load(file)
 
-            except (
-                json.JSONDecodeError,
-                OSError
-            ):
+            except (json.JSONDecodeError, OSError):
 
                 continue
 

@@ -17,12 +17,21 @@ class BackendAnalyzer:
 
         self.repository_root = repository_root
 
+    def _find_filtered_files(self, pattern: str) -> list[Path]:
+        files = []
+        for path in self.repository_root.rglob(pattern):
+            relative = path.relative_to(self.repository_root)
+            if any(part in {"node_modules", ".venv", "venv", ".git", "dist", "build"} for part in relative.parts):
+                continue
+            files.append(path)
+        return files
+
     def analyze(self) -> dict:
 
         # 1. Python Analysis
-        req_files = list(self.repository_root.rglob("requirements.txt"))
-        pyproject_files = list(self.repository_root.rglob("pyproject.toml"))
-        pipfiles = list(self.repository_root.rglob("Pipfile"))
+        req_files = self._find_filtered_files("requirements.txt")
+        pyproject_files = self._find_filtered_files("pyproject.toml")
+        pipfiles = self._find_filtered_files("Pipfile")
 
         python_framework = None
         python_path = None
@@ -65,7 +74,7 @@ class BackendAnalyzer:
             }
 
         # 2. Node.js Backend Analysis
-        package_files = list(self.repository_root.rglob("package.json"))
+        package_files = self._find_filtered_files("package.json")
         
         for pkg in package_files:
             try:

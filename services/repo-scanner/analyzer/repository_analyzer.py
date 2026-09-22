@@ -83,6 +83,9 @@ class RepositoryAnalyzer:
         compose_files = []
 
         for path in self.repository_root.rglob("*"):
+            relative = path.relative_to(self.repository_root)
+            if any(part in {"node_modules", ".venv", "venv", ".git", "dist", "build"} for part in relative.parts):
+                continue
 
             if path.is_file():
 
@@ -121,6 +124,9 @@ class RepositoryAnalyzer:
         result = []
 
         for path in self.repository_root.rglob("*"):
+            relative = path.relative_to(self.repository_root)
+            if any(part in {"node_modules", ".venv", "venv", ".git", "dist", "build"} for part in relative.parts):
+                continue
 
             if not path.is_file():
                 continue
@@ -140,3 +146,21 @@ class RepositoryAnalyzer:
                 )
 
         return result
+
+if __name__ == "__main__":
+    import sys
+    import json
+    
+    if len(sys.argv) < 2:
+        print("Usage: python -m analyzer.repository_analyzer <path_to_repository>")
+        sys.exit(1)
+        
+    repo_path = Path(sys.argv[1]).resolve()
+    if not repo_path.exists() or not repo_path.is_dir():
+        print(f"Error: {repo_path} is not a valid directory.")
+        sys.exit(1)
+        
+    analyzer = RepositoryAnalyzer(repo_path)
+    result = analyzer.analyze()
+    print(json.dumps(result.model_dump(), indent=2))
+
