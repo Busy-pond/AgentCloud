@@ -1,0 +1,15 @@
+{
+  "include": [
+    "apps",
+    "services"
+  ],
+  "executionEnvironments": [
+    {
+      "root": ".",
+      "extraPaths": [
+        "apps/backend",
+        "services/repo-scanner"
+      ]
+    }
+  ]
+}
