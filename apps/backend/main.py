@@ -1,13 +1,15 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 import secrets
 import sys
 from pathlib import Path
 
-# Add repo-scanner to sys.path to import workspace and analyzer
-repo_scanner_path = Path(__file__).parent.parent.parent / "services" / "repo-scanner"
-sys.path.append(str(repo_scanner_path.resolve()))
+# Add repo-scanner to sys.path to import workspace and analyzer. Insert it
+# ahead of site packages so local scanner modules cannot be shadowed.
+repo_scanner_path = Path(__file__).resolve().parents[2] / "services" / "repo-scanner"
+if str(repo_scanner_path) not in sys.path:
+    sys.path.insert(0, str(repo_scanner_path))
 
 from workspace.manager import WorkspaceManager
 from analyzer.repository_analyzer import RepositoryAnalyzer
@@ -18,11 +20,14 @@ from github_auth import (
     get_installation_token,
     get_installation_repositories
 )
+from deployment import DeploymentOrchestrator, DeploymentStore
+from deployment_services import AgentCloudDeploymentServices
 
 
 app = FastAPI(title="AgentCloud Backend")
 
 github_sessions = {}
+deployment_store = DeploymentStore()
 
 @app.get("/")
 def root():
@@ -196,40 +201,81 @@ class AnalyzeRequest(BaseModel):
     repository_id: int
 
 
+class DeploymentRequest(BaseModel):
+    session_id: str
+    repository_id: int
+
+
+async def run_deployment(deployment_id: str, access_token: str) -> None:
+    """Background entrypoint, kept small so Celery can replace it later."""
+    services = AgentCloudDeploymentServices(access_token, settings.DOCKER_TESTER_URL)
+    await DeploymentOrchestrator(deployment_store, services).run(deployment_id)
+
+
+@app.post("/deployments", status_code=202)
+async def create_deployment(request: DeploymentRequest, background_tasks: BackgroundTasks):
+    session = github_sessions.get(request.session_id)
+    if not session:
+        raise HTTPException(status_code=401, detail="Invalid GitHub session")
+
+    try:
+        repositories = await get_installation_repositories(session["installation_id"])
+        repository = next((repo for repo in repositories if repo["id"] == request.repository_id), None)
+        if not repository:
+            raise HTTPException(status_code=404, detail="Repository not found in this installation")
+        token_data = await get_installation_token(session["installation_id"])
+        deployment = deployment_store.create(repository)
+        background_tasks.add_task(run_deployment, deployment.id, token_data["token"])
+        return deployment.to_dict()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        print(f"Deployment request error: {exc}")
+        raise HTTPException(status_code=500, detail="Unable to start deployment") from exc
+
+
+@app.get("/deployments/{deployment_id}")
+async def get_deployment(deployment_id: str):
+    deployment = deployment_store.get(deployment_id)
+    if not deployment:
+        raise HTTPException(status_code=404, detail="Deployment not found")
+    return deployment.to_dict()
+
+
 @app.post("/github/analyze")
 async def analyze_repository(request: AnalyzeRequest):
     session = github_sessions.get(request.session_id)
     if not session:
         raise HTTPException(status_code=401, detail="Invalid GitHub session")
-        
+
     installation_id = session["installation_id"]
-    
+
     try:
         # Get repos to find the clone url
         repositories = await get_installation_repositories(installation_id)
         repo_to_analyze = next((r for r in repositories if r["id"] == request.repository_id), None)
-        
+
         if not repo_to_analyze:
             raise HTTPException(status_code=404, detail="Repository not found in this installation")
-            
+
         clone_url = repo_to_analyze["clone_url"]
-        
+
         # Get token to clone
         token_data = await get_installation_token(installation_id)
         access_token = token_data["token"]
-        
+
         # Create workspace and clone
         workspace_dir = WorkspaceManager.create_workspace()
-        
+
         try:
             repo_dir = clone_private_repo(clone_url, workspace_dir / repo_to_analyze["name"], access_token)
-            
+
             # Analyze
             analyzer = RepositoryAnalyzer(repo_dir)
             analysis_result = analyzer.analyze()
-            
+
             return analysis_result.model_dump()
-            
+
         finally:
             # Always clean up
             WorkspaceManager.cleanup(workspace_dir)
@@ -238,4 +284,4 @@ async def analyze_repository(request: AnalyzeRequest):
         raise
     except Exception as e:
         print(f"Analysis error: {e}")
-        raise HTTPException(status_code=500, detail="Failed to analyze repository")
+        raise HTTPException(status_code=500, detail="Failed to analyze repository")
