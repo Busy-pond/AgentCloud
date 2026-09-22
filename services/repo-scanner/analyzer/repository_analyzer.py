@@ -1,166 +1,200 @@
+"""
+repository_analyzer.py
+-----------------------
+Top-level orchestrator for repository analysis.
+
+This module is intentionally thin — all classification logic has been
+moved into the component pipeline:
+
+    RootDetector  →  EvidenceCollector  →  [FrontendDetector, BackendDetector]
+                                            ↓
+                                    ComponentClassifier
+                                            ↓
+                                    RepositoryAnalysis
+
+The only responsibilities left here are:
+  1. Run ComponentClassifier to get the list of components.
+  2. Derive repository_type and application_type from the components.
+  3. Collect Docker and environment-file metadata (unchanged from v1).
+  4. Derive the language list from detected components.
+"""
+
 from pathlib import Path
 
-from analyzer.models import RepositoryAnalysis
-from analyzer.structure_analyzer import StructureAnalyzer
-from analyzer.frontend_analyzer import FrontendAnalyzer
-from analyzer.backend_analyzer import BackendAnalyzer
+from analyzer.models import RepositoryAnalysis, DockerInfo
+from analyzer.component_classifier import ComponentClassifier
+
+
+# Directories excluded from Docker / env-file scans
+_SCAN_EXCLUDES: frozenset[str] = frozenset({
+    "node_modules", ".venv", "venv", "env",
+    ".git", "dist", "build", ".next", ".cache",
+})
 
 
 class RepositoryAnalyzer:
 
-    def __init__(
-        self,
-        repository_root: Path
-    ):
-
+    def __init__(self, repository_root: Path) -> None:
         self.repository_root = repository_root
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
 
     def analyze(self) -> RepositoryAnalysis:
 
-        repository_name = (
-            self.repository_root.name
+        repository_name = self.repository_root.name
+
+        # --- Component classification (the new pipeline) ---
+        components = ComponentClassifier(self.repository_root).classify()
+
+        # Sort by confidence descending so the most confident component
+        # appears first in any serialised output.
+        components.sort(key=lambda c: c.confidence, reverse=True)
+
+        # --- Derive top-level type fields ---
+        detected_types = {c.type for c in components}
+        roots_used = {c.root for c in components}
+
+        if "frontend" in detected_types and "backend" in detected_types:
+            application_type = "full_stack"
+        elif "frontend" in detected_types:
+            application_type = "frontend"
+        elif "backend" in detected_types:
+            application_type = "backend"
+        else:
+            application_type = "unknown"
+
+        repository_type = (
+            "monorepo"
+            if len(roots_used) > 1
+            else "single_project"
         )
 
-        structure = (
-            StructureAnalyzer(
-                self.repository_root
-            ).analyze()
-        )
+        # --- Languages ---
+        languages = self._derive_languages(components)
 
-        frontend = (
-            FrontendAnalyzer(
-                self.repository_root
-            ).analyze()
-        )
-
-        backend = (
-            BackendAnalyzer(
-                self.repository_root
-            ).analyze()
-        )
-
+        # --- Docker & environment files (unchanged logic) ---
         docker = self._analyze_docker()
-
-        environment_files = (
-            self._find_environment_files()
-        )
-        
-        # Try to infer some languages if possible
-        languages = []
-        if frontend.get("detected"):
-            languages.extend(["javascript", "typescript"])
-        if backend.get("detected"):
-            if backend.get("package_manager") in ("npm", "yarn", "pnpm", "bun"):
-                languages.extend(["javascript", "typescript"])
-            elif backend.get("package_manager") == "pip":
-                languages.append("python")
-                
-        # deduplicate
-        languages = list(set(languages))
+        environment_files = self._find_environment_files()
 
         return RepositoryAnalysis(
-
-            repository_name=
-                repository_name,
-
+            repository_name=repository_name,
+            repository_type=repository_type,
+            application_type=application_type,
             languages=languages,
-
-            frontend=frontend,
-
-            backend=backend,
-
+            components=components,
             docker=docker,
-
-            environment_files=
-                environment_files,
-
+            environment_files=environment_files,
         )
 
-    def _analyze_docker(self):
+    # ------------------------------------------------------------------
+    # Language inference
+    # ------------------------------------------------------------------
 
-        dockerfiles = []
+    def _derive_languages(self, components) -> list[str]:
+        languages: set[str] = set()
 
-        compose_files = []
+        for component in components:
+            pm = component.package_manager
 
-        for path in self.repository_root.rglob("*"):
-            relative = path.relative_to(self.repository_root)
-            if any(part in {"node_modules", ".venv", "venv", ".git", "dist", "build"} for part in relative.parts):
-                continue
+            if pm in ("npm", "yarn", "pnpm", "bun"):
+                languages.add("javascript")
+                # If any .tsx / .ts extension evidence present, also add ts
+                for ev in component.evidence:
+                    val = ev.get("value", "")
+                    if ".tsx" in val or ".ts" in val:
+                        languages.add("typescript")
 
-            if path.is_file():
+            elif pm == "pip":
+                languages.add("python")
 
-                if path.name == "Dockerfile":
+            elif pm == "go":
+                languages.add("go")
 
-                    dockerfiles.append(
-                        str(
-                            path.relative_to(
-                                self.repository_root
-                            )
-                        )
-                    )
+            elif pm in ("maven", "gradle"):
+                languages.add("java")
 
-                if path.name in {
-                    "docker-compose.yml",
-                    "docker-compose.yaml"
-                }:
+            elif pm == "cargo":
+                languages.add("rust")
 
-                    compose_files.append(
-                        str(
-                            path.relative_to(
-                                self.repository_root
-                            )
-                        )
-                    )
+        return sorted(languages)
 
-        return {
-            "dockerfile": bool(dockerfiles),
-            "compose": bool(compose_files),
-            "dockerfile_paths": dockerfiles,
-            "compose_paths": compose_files,
-        }
+    # ------------------------------------------------------------------
+    # Docker analysis (unchanged from v1)
+    # ------------------------------------------------------------------
 
-    def _find_environment_files(self):
-
-        result = []
+    def _analyze_docker(self) -> DockerInfo:
+        dockerfiles: list[str] = []
+        compose_files: list[str] = []
 
         for path in self.repository_root.rglob("*"):
             relative = path.relative_to(self.repository_root)
-            if any(part in {"node_modules", ".venv", "venv", ".git", "dist", "build"} for part in relative.parts):
+            if any(part in _SCAN_EXCLUDES for part in relative.parts):
                 continue
 
             if not path.is_file():
                 continue
 
-            if path.name in {
-                ".env",
-                ".env.example",
-                ".env.sample",
-            }:
+            if path.name == "Dockerfile":
+                dockerfiles.append(
+                    str(path.relative_to(self.repository_root))
+                )
 
+            if path.name in {"docker-compose.yml", "docker-compose.yaml"}:
+                compose_files.append(
+                    str(path.relative_to(self.repository_root))
+                )
+
+        return DockerInfo(
+            dockerfile=bool(dockerfiles),
+            compose=bool(compose_files),
+            dockerfile_paths=dockerfiles,
+            compose_paths=compose_files,
+        )
+
+    # ------------------------------------------------------------------
+    # Environment file search (unchanged from v1)
+    # ------------------------------------------------------------------
+
+    def _find_environment_files(self) -> list[str]:
+        result: list[str] = []
+
+        for path in self.repository_root.rglob("*"):
+            relative = path.relative_to(self.repository_root)
+            if any(part in _SCAN_EXCLUDES for part in relative.parts):
+                continue
+
+            if not path.is_file():
+                continue
+
+            if path.name in {".env", ".env.example", ".env.sample"}:
                 result.append(
-                    str(
-                        path.relative_to(
-                            self.repository_root
-                        )
-                    )
+                    str(path.relative_to(self.repository_root))
                 )
 
         return result
 
+
+# ---------------------------------------------------------------------------
+# CLI entry point (unchanged)
+# ---------------------------------------------------------------------------
+
 if __name__ == "__main__":
     import sys
     import json
-    
+
     if len(sys.argv) < 2:
-        print("Usage: python -m analyzer.repository_analyzer <path_to_repository>")
+        print(
+            "Usage: python -m analyzer.repository_analyzer <path_to_repository>"
+        )
         sys.exit(1)
-        
+
     repo_path = Path(sys.argv[1]).resolve()
     if not repo_path.exists() or not repo_path.is_dir():
         print(f"Error: {repo_path} is not a valid directory.")
         sys.exit(1)
-        
+
     analyzer = RepositoryAnalyzer(repo_path)
     result = analyzer.analyze()
     print(json.dumps(result.model_dump(), indent=2))
-
