@@ -1,0 +1,31 @@
+# ===========================================================================
+# agentcloud-analyzer-sandbox
+#
+# Build context: AgentCloud repo root
+# Build:  docker build -f Dockerfile.sandbox -t agentcloud-analyzer-sandbox .
+# ===========================================================================
+
+FROM python:3.11-slim
+
+# -- System hygiene & Environment --------------------------------------------
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONPATH=/opt/agentcloud
+
+# -- Install system tools & analyzer dependencies ----------------------------
+RUN apt-get update -q && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir pydantic
+
+# -- Copy the analyzer source into the image ---------------------------------
+# The build context is the repo root, so paths are relative to AgentCloud/.
+WORKDIR /opt/agentcloud
+COPY services/repo-scanner/analyzer ./analyzer
+
+# -- Workspace is where user repositories will be mounted / cloned -----------
+RUN mkdir -p /workspace/repository
+
+WORKDIR /workspace
+
+# Keep the container alive so SandboxManager can exec commands into it.
+CMD ["sleep", "infinity"]
