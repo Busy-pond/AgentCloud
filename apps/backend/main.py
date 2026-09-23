@@ -5,11 +5,14 @@ import secrets
 import sys
 from pathlib import Path
 
-# Add repo-scanner to sys.path to import workspace and analyzer. Insert it
-# ahead of site packages so local scanner modules cannot be shadowed.
+# Add services to sys.path to import workspace, analyzer, and sandbox modules.
 repo_scanner_path = Path(__file__).resolve().parents[2] / "services" / "repo-scanner"
 if str(repo_scanner_path) not in sys.path:
     sys.path.insert(0, str(repo_scanner_path))
+
+docker_tester_src = Path(__file__).resolve().parents[2] / "services" / "docker-tester" / "src"
+if str(docker_tester_src) not in sys.path:
+    sys.path.insert(0, str(docker_tester_src))
 
 from workspace.manager import WorkspaceManager
 from analyzer.repository_analyzer import RepositoryAnalyzer
@@ -22,9 +25,11 @@ from github_auth import (
 )
 from deployment import DeploymentOrchestrator, DeploymentStore
 from deployment_services import AgentCloudDeploymentServices
+from sandbox_routes import router as sandbox_router
 
 
 app = FastAPI(title="AgentCloud Backend")
+app.include_router(sandbox_router)
 
 github_sessions = {}
 deployment_store = DeploymentStore()

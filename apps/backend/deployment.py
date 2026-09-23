@@ -8,7 +8,7 @@ API application's background task runner.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import timezone, datetime
 from enum import StrEnum
 from threading import RLock
 from typing import Any, Protocol
@@ -51,8 +51,8 @@ class Deployment:
     id: str
     repository: dict[str, Any]
     state: DeploymentState = DeploymentState.PROJECT_CREATED
-    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
-    updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     error: str | None = None
     analysis: dict[str, Any] | None = None
     test_result: dict[str, Any] | None = None
@@ -98,7 +98,7 @@ class DeploymentStore:
             if target not in ALLOWED_TRANSITIONS[deployment.state]:
                 raise InvalidStateTransition(f"Cannot transition {deployment.state} to {target}")
             deployment.state = target
-            deployment.updated_at = datetime.now(UTC)
+            deployment.updated_at = datetime.now(timezone.utc)
             if error:
                 deployment.error = error
             for key, value in data.items():
