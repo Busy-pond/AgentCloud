@@ -58,6 +58,7 @@ class Deployment:
     test_result: dict[str, Any] | None = None
     deployment_result: dict[str, Any] | None = None
     events: list[dict[str, Any]] = field(default_factory=list)
+    sandbox_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -71,6 +72,7 @@ class Deployment:
             "test_result": self.test_result,
             "deployment_result": self.deployment_result,
             "events": self.events,
+            "sandbox_id": self.sandbox_id,
         }
 
 
@@ -103,7 +105,28 @@ class DeploymentStore:
                 deployment.error = error
             for key, value in data.items():
                 setattr(deployment, key, value)
-            deployment.events.append({"state": target, "at": deployment.updated_at, "error": error})
+            
+            event_payload = {"state": target, "at": deployment.updated_at, "error": error}
+            deployment.events.append(event_payload)
+            
+            # Broadcast state transition via Redis for real-time frontend updates
+            try:
+                import redis
+                import json
+                from config import settings
+                
+                redis_client = redis.Redis.from_url(settings.REDIS_URL)
+                message = {
+                    "deployment_id": deployment_id,
+                    "state": target,
+                    "error": error,
+                    "timestamp": deployment.updated_at.isoformat()
+                }
+                redis_client.publish(f"deployment_updates:{deployment_id}", json.dumps(message))
+            except Exception as e:
+                # Log it but don't fail the deployment if Redis publishing fails
+                print(f"Warning: Failed to publish state transition to Redis: {e}")
+
             return deployment
 
 

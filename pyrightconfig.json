@@ -5,7 +5,8 @@
   ],
   "extraPaths": [
     "apps/backend",
-    "services/repo-scanner"
+    "services/repo-scanner",
+    "services/docker-tester/src"
   ],
   "executionEnvironments": [
     {
