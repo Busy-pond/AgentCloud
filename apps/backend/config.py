@@ -13,5 +13,8 @@ class Settings:
     FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:8501")
     REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
     DOCKER_TESTER_URL = os.getenv("DOCKER_TESTER_URL")
+    SANDBOX_IMAGE = os.getenv("SANDBOX_IMAGE", "agentcloud-analyzer-sandbox:latest")
+    # AI Remediation Agent
+    GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
 
-settings = Settings()
+settings = Settings()
