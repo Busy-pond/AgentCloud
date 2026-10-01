@@ -5,7 +5,7 @@ from github_app import generate_app_jwt
 
 
 async def get_installation_token(
-    installation_id: int
+    installation_id: int,
 ) -> dict:
 
     jwt_token = generate_app_jwt()
@@ -22,12 +22,17 @@ async def get_installation_token(
         "X-GitHub-Api-Version": settings.GITHUB_API_VERSION,
     }
 
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(timeout=30.0) as client:
 
         response = await client.post(
             url,
-            headers=headers
+            headers=headers,
         )
+
+    if response.status_code >= 400:
+        print("GitHub installation token request failed")
+        print("Status:", response.status_code)
+        print("Response:", response.text)
 
     response.raise_for_status()
 
@@ -35,7 +40,7 @@ async def get_installation_token(
 
 
 async def get_installation_repositories(
-    installation_id: int
+    installation_id: int,
 ) -> list:
 
     token_data = await get_installation_token(
@@ -56,22 +61,24 @@ async def get_installation_repositories(
     }
 
     params = {
-        "per_page": 100
+        "per_page": 100,
     }
 
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(timeout=30.0) as client:
 
         response = await client.get(
             url,
             headers=headers,
-            params=params
+            params=params,
         )
+
+    if response.status_code >= 400:
+        print("GitHub repository request failed")
+        print("Status:", response.status_code)
+        print("Response:", response.text)
 
     response.raise_for_status()
 
     data = response.json()
 
-    return data.get(
-        "repositories",
-        []
-    )
+    return data.get("repositories", [])

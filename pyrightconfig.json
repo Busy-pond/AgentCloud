@@ -3,13 +3,14 @@
     "apps",
     "services"
   ],
+  "extraPaths": [
+    "apps/backend",
+    "services/repo-scanner",
+    "services/docker-tester/src"
+  ],
   "executionEnvironments": [
     {
-      "root": ".",
-      "extraPaths": [
-        "apps/backend",
-        "services/repo-scanner"
-      ]
+      "root": "."
     }
   ]
 }

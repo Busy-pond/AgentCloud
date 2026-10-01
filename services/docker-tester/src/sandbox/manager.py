@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Callable, Generator
 
-from sandbox.base import SandboxProvider, ExecutionResult, SandboxMetrics, SandboxLogs
+from sandbox.base import SandboxProvider, ExecutionResult, SandboxMetrics as LegacySandboxMetrics, SandboxLogs
 from sandbox.cleanup import CleanupManager
 from sandbox.config import SandboxConfig
 from sandbox.docker_provider import DockerSandboxProvider
@@ -16,6 +16,24 @@ from sandbox.exceptions import (
     SandboxError,
 )
 from sandbox.lifecycle import SandboxLifecycle, SandboxState
+from sandbox.observability.models import (
+    SandboxMetrics,
+    ProcessInfo,
+    ServiceHealth,
+    SecurityState,
+    LogEvent,
+    SandboxLifecycleEvent,
+    SandboxSnapshot,
+    SnapshotRuntime,
+    SnapshotResources,
+    SnapshotHealth,
+    SnapshotNetwork,
+)
+from sandbox.observability.metrics_collector import MetricsCollector
+from sandbox.observability.log_collector import LogCollector
+from sandbox.observability.health_security_collector import HealthCollector, SecurityCollector
+from sandbox.observability.warning_engine import WarningEngine
+from sandbox.observability.store import ObservabilityStore
 
 logger = logging.getLogger("agentcloud.sandbox.manager")
 
@@ -36,6 +54,7 @@ class SandboxManager:
     - Strict enforcement of max_concurrent_sandboxes.
     - Lifecycle state machine advancement.
     - Guaranteed cleanup on success, exceptions, and timeouts via CleanupManager.
+    - Full telemetry capture through the Observability layer.
     """
 
     def __init__(
@@ -43,10 +62,14 @@ class SandboxManager:
         default_config: SandboxConfig | None = None,
         provider_factory: Callable[[], SandboxProvider] | None = None,
         cleanup_manager: CleanupManager | None = None,
+        observability_store: ObservabilityStore | None = None,
+        warning_engine: WarningEngine | None = None,
     ) -> None:
         self._default_config = default_config or SandboxConfig()
         self._provider_factory = provider_factory or (lambda: DockerSandboxProvider())
         self._cleanup_manager = cleanup_manager or CleanupManager()
+        self._observability_store = observability_store or ObservabilityStore()
+        self._warning_engine = warning_engine or WarningEngine()
         self._lock = threading.Lock()
         self._active_sandboxes: dict[str, SandboxInstance] = {}
         self._lifecycle_history_store: dict[str, SandboxLifecycle] = {}
@@ -101,10 +124,19 @@ class SandboxManager:
             # 2. Provision sandbox resources through the provider
             sandbox_id = provider.create(effective_config)
             
-            # 3. Initialize state machine and advance to RUNNING
+            # 3. Initialize state machine, register listeners, and advance to RUNNING
             lifecycle = SandboxLifecycle(sandbox_id)
+            lifecycle.add_listener(lambda ev: self._observability_store.record_lifecycle_event(ev))
+            
+            self._observability_store.record_created(sandbox_id)
+            self._observability_store.record_started(sandbox_id)
+
             lifecycle.transition_to(SandboxState.PREPARING, reason="Provisioning sandbox container and network")
             lifecycle.transition_to(SandboxState.RUNNING, reason="Sandbox container active and ready")
+
+            # Evaluate enforced security state
+            sec = SecurityCollector.inspect_security_state(effective_config, getattr(provider, "container", None))
+            self._observability_store.record_security_state(sandbox_id, sec)
 
             instance = SandboxInstance(
                 sandbox_id=sandbox_id,
@@ -142,20 +174,7 @@ class SandboxManager:
         command: str | list[str],
         timeout_seconds: int | None = None
     ) -> ExecutionResult:
-        """Execute a command inside an active sandbox.
-        
-        Args:
-            sandbox_id: The ID of the target sandbox.
-            command: Command string or arguments list.
-            timeout_seconds: Optional timeout override.
-            
-        Returns:
-            ExecutionResult containing exit code, stdout, stderr, and timed_out flag.
-            
-        Raises:
-            SandboxNotFoundError: If the sandbox_id does not exist or has been destroyed.
-            SandboxExecutionError: If command dispatch fails.
-        """
+        """Execute a command inside an active sandbox."""
         instance = self._get_active_instance(sandbox_id)
         lifecycle = instance.lifecycle
 
@@ -171,7 +190,7 @@ class SandboxManager:
             raise
 
     def collect_logs(self, sandbox_id: str) -> SandboxLogs:
-        """Retrieve stdout and stderr log streams from the sandbox."""
+        """Retrieve stdout and stderr log streams from the sandbox (legacy contract)."""
         instance = self._get_active_instance(sandbox_id)
         lifecycle = instance.lifecycle
 
@@ -181,14 +200,18 @@ class SandboxManager:
 
         try:
             logs = instance.provider.collect_logs()
+            # Also ingest structured logs into observability store
+            container = getattr(instance.provider, "container", None)
+            if container is not None:
+                events = LogCollector.collect_from_container(sandbox_id, container)
+                self._observability_store.record_logs(sandbox_id, events)
             return logs
         finally:
-            # Return to RUNNING state so subsequent operations can proceed
             if lifecycle.current_state == SandboxState.COLLECTING:
                 lifecycle.transition_to(SandboxState.RUNNING, reason="Log collection finished")
 
-    def collect_metrics(self, sandbox_id: str) -> SandboxMetrics:
-        """Collect real-time resource utilization metrics from the sandbox."""
+    def collect_metrics(self, sandbox_id: str) -> LegacySandboxMetrics:
+        """Collect resource utilization metrics from the sandbox (legacy contract)."""
         instance = self._get_active_instance(sandbox_id)
         lifecycle = instance.lifecycle
 
@@ -197,10 +220,233 @@ class SandboxManager:
 
         try:
             metrics = instance.provider.collect_metrics()
+            # Also normalize and record in Observability store
+            container = getattr(instance.provider, "container", None)
+            started_at = self._observability_store.get_started_at(sandbox_id)
+            norm_metrics = MetricsCollector.collect_from_container(
+                sandbox_id=sandbox_id,
+                container=container,
+                config=instance.config,
+                started_at=started_at,
+            )
+            self._observability_store.record_metrics(norm_metrics)
+            self._warning_engine.evaluate(norm_metrics)
             return metrics
         finally:
             if lifecycle.current_state == SandboxState.COLLECTING:
                 lifecycle.transition_to(SandboxState.RUNNING, reason="Metrics collection finished")
+
+    def get_snapshot(self, sandbox_id: str) -> SandboxSnapshot:
+        """Retrieve comprehensive real-time status snapshot of a sandbox."""
+        with self._lock:
+            instance = self._active_sandboxes.get(sandbox_id)
+            lifecycle = (
+                instance.lifecycle
+                if instance is not None
+                else self._lifecycle_history_store.get(sandbox_id)
+            )
+
+        if lifecycle is None:
+            # Check if final snapshot was already recorded
+            final_snap = self._observability_store.get_final_snapshot(sandbox_id)
+            if final_snap is not None:
+                return final_snap
+            raise SandboxNotFoundError(f"Sandbox '{sandbox_id}' not found.")
+
+        if instance is not None and getattr(instance.provider, "is_active", False):
+            container = getattr(instance.provider, "container", None)
+            started_at = self._observability_store.get_started_at(sandbox_id)
+            metrics = MetricsCollector.collect_from_container(
+                sandbox_id=sandbox_id,
+                container=container,
+                config=instance.config,
+                started_at=started_at,
+            )
+            self._observability_store.record_metrics(metrics)
+            self._warning_engine.evaluate(metrics)
+
+            health = HealthCollector.inspect_container("main", container)
+            security = SecurityCollector.inspect_security_state(instance.config, container)
+            self._observability_store.record_security_state(sandbox_id, security)
+
+            created_at = self._observability_store.get_created_at(sandbox_id)
+
+            # Determine overall health
+            overall_health = "healthy" if health.health == "healthy" else ("unhealthy" if health.health == "unhealthy" else "unknown")
+
+            return SandboxSnapshot(
+                sandbox_id=sandbox_id,
+                state=lifecycle.current_state.value,
+                created_at=created_at,
+                started_at=started_at,
+                runtime=SnapshotRuntime(
+                    elapsed_seconds=metrics.runtime.elapsed_seconds,
+                    timeout_seconds=metrics.runtime.timeout_seconds,
+                    remaining_seconds=metrics.runtime.remaining_seconds,
+                ),
+                resources=SnapshotResources(
+                    cpu_percent=metrics.cpu.percent,
+                    memory_percent=metrics.memory.percent,
+                    process_count=metrics.processes.count,
+                ),
+                health=SnapshotHealth(
+                    overall=overall_health,
+                    services=[health],
+                ),
+                network=SnapshotNetwork(
+                    isolated=(instance.config.network_policy == "none"),
+                    rx_bytes=metrics.network.rx_bytes,
+                    tx_bytes=metrics.network.tx_bytes,
+                ),
+                security=security,
+            )
+
+        # Sandbox is destroyed/inactive: build snapshot from stored historical records
+        final_snap = self._observability_store.get_final_snapshot(sandbox_id)
+        if final_snap is not None:
+            return final_snap
+
+        latest_metrics = self._observability_store.get_latest_metrics(sandbox_id)
+        sec = self._observability_store.get_security_state(sandbox_id) or SecurityState()
+        created_at = self._observability_store.get_created_at(sandbox_id)
+        started_at = self._observability_store.get_started_at(sandbox_id)
+
+        return SandboxSnapshot(
+            sandbox_id=sandbox_id,
+            state=lifecycle.current_state.value,
+            created_at=created_at,
+            started_at=started_at,
+            runtime=SnapshotRuntime(
+                elapsed_seconds=latest_metrics.runtime.elapsed_seconds if latest_metrics else None,
+                timeout_seconds=latest_metrics.runtime.timeout_seconds if latest_metrics else None,
+                remaining_seconds=0.0,
+            ),
+            resources=SnapshotResources(
+                cpu_percent=latest_metrics.cpu.percent if latest_metrics else None,
+                memory_percent=latest_metrics.memory.percent if latest_metrics else None,
+                process_count=latest_metrics.processes.count if latest_metrics else None,
+            ),
+            health=SnapshotHealth(
+                overall="unknown",
+                services=[ServiceHealth(service="main", status="stopped", health="unknown", restart_count=0)],
+            ),
+            network=SnapshotNetwork(
+                isolated=None,
+                rx_bytes=latest_metrics.network.rx_bytes if latest_metrics else None,
+                tx_bytes=latest_metrics.network.tx_bytes if latest_metrics else None,
+            ),
+            security=sec,
+        )
+
+    def get_normalized_metrics(self, sandbox_id: str, sample_now: bool = True) -> SandboxMetrics:
+        """Fetch current normalized SandboxMetrics or latest historical sample."""
+        with self._lock:
+            instance = self._active_sandboxes.get(sandbox_id)
+
+        if instance is not None and sample_now and getattr(instance.provider, "is_active", False):
+            container = getattr(instance.provider, "container", None)
+            started_at = self._observability_store.get_started_at(sandbox_id)
+            metrics = MetricsCollector.collect_from_container(
+                sandbox_id=sandbox_id,
+                container=container,
+                config=instance.config,
+                started_at=started_at,
+            )
+            self._observability_store.record_metrics(metrics)
+            self._warning_engine.evaluate(metrics)
+            return metrics
+
+        latest = self._observability_store.get_latest_metrics(sandbox_id)
+        if latest is not None:
+            return latest
+
+        # Return empty metrics for known or destroyed sandbox
+        lifecycle = self.get_lifecycle(sandbox_id)
+        if lifecycle is None:
+            raise SandboxNotFoundError(f"Sandbox '{sandbox_id}' not found.")
+
+        return SandboxMetrics(
+            sandbox_id=sandbox_id,
+        )
+
+    def get_metrics_history(self, sandbox_id: str, limit: int = 100) -> list[SandboxMetrics]:
+        """Fetch historical metric samples for a sandbox."""
+        if self.get_lifecycle(sandbox_id) is None:
+            raise SandboxNotFoundError(f"Sandbox '{sandbox_id}' not found.")
+        return self._observability_store.get_metrics_history(sandbox_id, limit=limit)
+
+    def get_processes(self, sandbox_id: str) -> list[ProcessInfo]:
+        """Fetch sandbox-scoped process telemetry."""
+        with self._lock:
+            instance = self._active_sandboxes.get(sandbox_id)
+
+        if instance is not None and getattr(instance.provider, "is_active", False):
+            container = getattr(instance.provider, "container", None)
+            return MetricsCollector.collect_processes_from_container(container)
+        return []
+
+    def get_structured_logs(
+        self,
+        sandbox_id: str,
+        limit: int = 100,
+        offset: int = 0,
+        service: str | None = None,
+        level: str | None = None,
+    ) -> list[LogEvent]:
+        """Fetch structured, paginated log events for a sandbox."""
+        with self._lock:
+            instance = self._active_sandboxes.get(sandbox_id)
+
+        # If sandbox is currently active, pull latest container logs
+        if instance is not None and getattr(instance.provider, "is_active", False):
+            container = getattr(instance.provider, "container", None)
+            if container is not None:
+                events = LogCollector.collect_from_container(sandbox_id, container)
+                self._observability_store.record_logs(sandbox_id, events)
+
+        if self.get_lifecycle(sandbox_id) is None and not self._observability_store.get_logs(sandbox_id):
+            raise SandboxNotFoundError(f"Sandbox '{sandbox_id}' not found.")
+
+        return self._observability_store.get_logs(
+            sandbox_id=sandbox_id,
+            limit=limit,
+            offset=offset,
+            service=service,
+            level=level,
+        )
+
+    def get_timeline(self, sandbox_id: str) -> list[SandboxLifecycleEvent]:
+        """Retrieve complete ordered lifecycle timeline with durations."""
+        lifecycle = self.get_lifecycle(sandbox_id)
+        if lifecycle is None:
+            raise SandboxNotFoundError(f"Sandbox '{sandbox_id}' not found.")
+        return lifecycle.get_timeline()
+
+    def get_security_state(self, sandbox_id: str) -> SecurityState:
+        """Retrieve enforced security controls and bounds."""
+        sec = self._observability_store.get_security_state(sandbox_id)
+        if sec is not None:
+            return sec
+
+        with self._lock:
+            instance = self._active_sandboxes.get(sandbox_id)
+
+        if instance is not None:
+            sec = SecurityCollector.inspect_security_state(
+                instance.config,
+                getattr(instance.provider, "container", None)
+            )
+            self._observability_store.record_security_state(sandbox_id, sec)
+            return sec
+
+        if self.get_lifecycle(sandbox_id) is None:
+            raise SandboxNotFoundError(f"Sandbox '{sandbox_id}' not found.")
+
+        return SecurityState()
+
+    def get_observability_store(self) -> ObservabilityStore:
+        """Access the underlying ObservabilityStore instance."""
+        return self._observability_store
 
     def upload_file(self, sandbox_id: str, source: bytes | str, destination_path: str) -> None:
         """Upload a file or payload into the sandbox workspace."""
@@ -210,8 +456,15 @@ class SandboxManager:
     def destroy_sandbox(self, sandbox_id: str) -> None:
         """Destroy an active sandbox and reclaim all resources.
         
-        Idempotent: safe to call multiple times for the same sandbox_id.
+        Guarantees final telemetry snapshot is persisted for post-teardown inspection.
         """
+        # Capture snapshot before destruction if active
+        try:
+            snapshot = self.get_snapshot(sandbox_id)
+            self._observability_store.record_final_snapshot(snapshot)
+        except Exception:
+            pass
+
         with self._lock:
             instance = self._active_sandboxes.pop(sandbox_id, None)
 
@@ -223,7 +476,6 @@ class SandboxManager:
                 registry_callback=lambda sid: self._unregister_sandbox(sid)
             )
         else:
-            # Ensure cleanup manager marks it clean even if untracked
             self._cleanup_manager.cleanup_sandbox(sandbox_id=sandbox_id)
 
     def destroy_all(self) -> None:

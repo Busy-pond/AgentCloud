@@ -98,6 +98,7 @@ The **Docker Tester** service (`services/docker-tester`) is the isolated executi
 ## Core Modules & API Reference
 
 ### 1. `sandbox.config.SandboxConfig`
+
 The single source of truth for all sandbox resource limits and security parameters.
 
 ```python
@@ -120,6 +121,7 @@ print(config.memory_limit_str)    # "512m"
 ```
 
 ### 2. `sandbox.manager.SandboxManager`
+
 High-level orchestrator managing active sandboxes, concurrency limits, and state tracking.
 
 ```python
@@ -151,6 +153,7 @@ finally:
 ```
 
 ### 3. `sandbox.base.SandboxProvider` (Domain Models)
+
 Defines the standard data structures for command output and telemetry:
 
 - **`ExecutionResult`**:
@@ -195,6 +198,7 @@ SandboxError
 The service comes with comprehensive unit and integration test suites.
 
 ### Running Unit Tests (Mocked - Fast & No Docker Required)
+
 Unit tests mock the Docker SDK, verifying state machine transitions, configuration validation, concurrency limits, timeout handling, and path traversal guards:
 
 ```powershell
@@ -202,6 +206,7 @@ Unit tests mock the Docker SDK, verifying state machine transitions, configurati
 ```
 
 **Test Coverage Summary (79 Passed Tests):**
+
 - `test_config.py`: CPU/Memory parsing, unit multipliers (`k`, `m`, `g`), security validator rejecting `allow_privileged=True`, immutability tests.
 - `test_lifecycle.py`: Valid pipeline paths, illegal transition rejections, failure recovery routing, timestamped audit log verification.
 - `test_docker_provider_mocked.py`: Container creation with cgroup limits, command execution, timeout watchdog triggering process termination, file upload path traversal detection, metrics extraction.
@@ -210,6 +215,7 @@ Unit tests mock the Docker SDK, verifying state machine transitions, configurati
 - `test_provider_base.py`: Domain model dataclass tests.
 
 ### Running Integration Tests (Requires Active Docker Engine)
+
 Integration tests launch real Docker containers to validate end-to-end isolation and metrics collection:
 
 ```powershell
@@ -221,6 +227,7 @@ Integration tests launch real Docker containers to validate end-to-end isolation
 ## Future Extensibility: MicroVM / Firecracker Provider
 
 The `SandboxProvider` abstract class is built with a blueprint for microVM backends:
+
 1. **`create(config)`**: Allocates a tap network device, initializes rootfs overlay from base image, sets hypervisor cgroup limits, and initializes VSOCK communication.
 2. **`execute(command)`**: Dispatches payload over VSOCK to guest agent daemon with timeout deadline.
 3. **`upload_file(source, destination_path)`**: Transfers bytes via virtio-fs or VSOCK stream.
