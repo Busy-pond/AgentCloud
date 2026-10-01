@@ -24,6 +24,10 @@ def mock_docker_client():
     # Mock container creation
     mock_cnt = MagicMock()
     mock_cnt.name = "sbx-cnt-test123"
+    mock_exec_res = MagicMock()
+    mock_exec_res.exit_code = 0
+    mock_exec_res.output = (b"", b"")
+    mock_cnt.exec_run.return_value = mock_exec_res
     client.containers.create.return_value = mock_cnt
 
     return client
@@ -68,6 +72,7 @@ class TestDockerSandboxProviderMocked:
         assert "no-new-privileges:true" in cnt_call_kwargs["security_opt"]
 
         # Verify container was started
+        assert provider.container is not None
         provider.container.start.assert_called_once()
 
     def test_execute_happy_path(self, mock_docker_client, tmp_path):
@@ -117,6 +122,7 @@ class TestDockerSandboxProviderMocked:
         provider.create(config)
 
         provider.upload_file(b"binary data", "nested/test.bin")
+        assert provider.workspace_path is not None
         uploaded_file = provider.workspace_path / "nested" / "test.bin"
         assert uploaded_file.exists()
         assert uploaded_file.read_bytes() == b"binary data"
@@ -138,6 +144,7 @@ class TestDockerSandboxProviderMocked:
         provider = DockerSandboxProvider(docker_client=mock_docker_client)
         provider.create(config)
 
+        assert provider.container is not None
         mock_cnt = provider.container
         mock_cnt.logs.side_effect = lambda stdout, stderr: b"stdout line\n" if stdout else b"stderr line\n"
 
@@ -151,6 +158,7 @@ class TestDockerSandboxProviderMocked:
         provider = DockerSandboxProvider(docker_client=mock_docker_client)
         provider.create(config)
 
+        assert provider.container is not None
         mock_cnt = provider.container
         mock_cnt.stats.return_value = {
             "cpu_stats": {
@@ -182,16 +190,18 @@ class TestDockerSandboxProviderMocked:
         
         # 1. Destroy before create: must not raise
         provider.destroy()
-        assert provider.is_active is False
+        assert not provider.is_active
 
         # 2. Destroy with partially created / failing container stop:
         config = SandboxConfig(workspace_root=str(tmp_path))
         provider.create(config)
         
+        assert provider.container is not None
         mock_cnt = provider.container
         mock_cnt.stop.side_effect = Exception("Container already stopped")
         mock_cnt.remove.side_effect = Exception("Container not found")
 
+        assert provider.network is not None
         mock_net = provider.network
         mock_net.remove.side_effect = Exception("Network not found")
 
@@ -200,7 +210,7 @@ class TestDockerSandboxProviderMocked:
         assert provider.container is None
         assert provider.network is None
         assert provider.workspace_path is None
-        assert provider.is_active is False
+        assert not provider.is_active
 
         # 3. Second call to destroy must still succeed cleanly
         provider.destroy()
