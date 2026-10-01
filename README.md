@@ -340,6 +340,65 @@ try:
     )
     print(result.stdout)
 
-finally:
     manager.destroy_sandbox(sandbox_id)
+```
+
+---
+
+# Recent Architecture Updates (Phases 1-3)
+
+We have significantly upgraded the backend architecture to support automated AI remediation.
+
+### Phase 1: Isolated Sandbox Cloning
+Repository cloning now occurs **entirely inside the sandbox container** to ensure host security. 
+- Implemented in `apps/backend/sandbox_cloner.py`
+- Uses `agentcloud-analyzer-sandbox:latest` to run `git clone`.
+
+### Phase 2: Deployment Readiness Analyzer
+The analyzer has been upgraded to a **Deep Inspection Engine** that detects:
+- Application frameworks and entry points
+- Infrastructure definitions (Dockerfiles, compose, nginx)
+- Database configurations
+- Missing environment variables and secrets
+- Outputs deterministic `DeploymentReadinessAnalysis` payloads.
+
+### Phase 3: Sandboxed AI Remediation Agent
+Added a new AI Agent (`services/repo-scanner/agent/remediation_agent.py`) powered by Google Gemini.
+- Receives issues from Phase 2 (e.g., "Missing Dockerfile").
+- Uses highly restricted `SandboxTools` to execute commands inside the sandbox (e.g. `write_file`, `git_diff`).
+- Runs as a background background task in FastAPI (`apps/backend/remediation_routes.py`).
+
+## How to Test the Full Backend Pipeline
+
+1. **Start the API Server**:
+   ```powershell
+   cd C:\Users\KIIT0001\AgentCloud\apps\backend
+   uvicorn main:app --reload --port 8000
+   ```
+2. **Trigger the Remediation Pipeline** (Simulated issue):
+   ```powershell
+   Invoke-RestMethod -Uri "http://localhost:8000/remediate/sbx-test-123" -Method Post -ContentType "application/json" -Body '{"sandbox_id": "sbx-test-123", "issues": [{"id": "DOCKERFILE_MISSING", "severity": "error", "deployment_blocking": true, "component": "backend", "message": "Missing Dockerfile", "resolution": {"type": "auto_generate", "agent_allowed": true, "target_path": "Dockerfile"}}], "analysis": {"repository_name": "test-repo", "repository_type": "single_project", "application_type": "backend", "components": [], "database": {"detected": false, "migrations": {"detected": false}}, "infrastructure": {"dockerfile_detected": false, "dockerfiles": [], "compose_detected": false, "compose_files": [], "nginx_detected": false, "nginx_ports": [], "procfile_detected": false, "procfile_dyno_types": []}, "environment": {"files": [], "has_example": false, "required_variables": [], "missing_secrets": []}, "readiness": {"deployment_ready": false, "status": "blocked", "blocking_count": 1, "warning_count": 0, "issues": []}}}'
+   ```
+3. **Poll the Status**:
+   ```powershell
+   Invoke-RestMethod -Uri "http://localhost:8000/remediate/sbx-test-123/status" -Method Get
+   ```
+4. **View the Git Diff for the Phase 4 UI**:
+   ```powershell
+   Invoke-RestMethod -Uri "http://localhost:8000/remediate/sbx-test-123/changes" -Method Get
+   ```
+
+---
+
+## FAQ: Updating the Sandbox Image
+
+**Q: Will the changes I make in the repo analyzer (`services/repo-scanner/analyzer`) or the agent (`services/repo-scanner/agent`) automatically be included in the sandbox?**
+
+**A: Yes, but you must rebuild the Docker image!** 
+Whenever you modify python files in `services/repo-scanner`, those changes are copied into the sandbox image *during the Docker build process*. 
+
+Run this from the project root to bake your new code into the image:
+```powershell
+cd C:\Users\KIIT0001\AgentCloud
+docker build -f Dockerfile.sandbox -t agentcloud-analyzer-sandbox .
 ```
