@@ -19,10 +19,24 @@ The only responsibilities left here are:
   4. Derive the language list from detected components.
 """
 
+from __future__ import annotations
+
+import sys
 from pathlib import Path
 
-from analyzer.models import RepositoryAnalysis, DockerInfo
-from analyzer.component_classifier import ComponentClassifier
+# ---------------------------------------------------------------------------
+# sys.path bootstrap — makes `python /path/to/repository_analyzer.py` work
+# without requiring PYTHONPATH to be set manually.  When this file is run as
+# a plain script its parent directory (…/analyzer/) ends up on sys.path, but
+# the imports below need the *grandparent* (…/) on sys.path so that
+# `from analyzer.X import …` resolves correctly.
+# ---------------------------------------------------------------------------
+_PACKAGE_PARENT = Path(__file__).resolve().parent.parent
+if str(_PACKAGE_PARENT) not in sys.path:
+    sys.path.insert(0, str(_PACKAGE_PARENT))
+
+from analyzer.models import RepositoryAnalysis, DockerInfo  # noqa: E402
+from analyzer.component_classifier import ComponentClassifier  # noqa: E402
 
 
 # Directories excluded from Docker / env-file scans
@@ -181,18 +195,32 @@ class RepositoryAnalyzer:
 # ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
-    import sys
     import json
 
-    if len(sys.argv) < 2:
-        print(
-            "Usage: python -m analyzer.repository_analyzer <path_to_repository>"
-        )
-        sys.exit(1)
+    _USAGE = (
+        "Usage:\n"
+        "  python -m analyzer.repository_analyzer <path_to_repository>\n"
+        "  python /opt/agentcloud/analyzer/repository_analyzer.py <path_to_repository>\n"
+        "\n"
+        "Arguments:\n"
+        "  <path_to_repository>  Absolute or relative path to the repository root\n"
+        "\n"
+        "Options:\n"
+        "  -h, --help            Show this help message and exit\n"
+        "\n"
+        "Output:\n"
+        "  Prints a JSON object with repository type, components, languages,\n"
+        "  Docker metadata, and environment files detected in the repository."
+    )
+
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        print(_USAGE)
+        sys.exit(0 if sys.argv[1:] and sys.argv[1] in ("-h", "--help") else 1)
 
     repo_path = Path(sys.argv[1]).resolve()
     if not repo_path.exists() or not repo_path.is_dir():
-        print(f"Error: {repo_path} is not a valid directory.")
+        print(f"Error: '{sys.argv[1]}' is not a valid directory.", file=sys.stderr)
+        print(_USAGE, file=sys.stderr)
         sys.exit(1)
 
     analyzer = RepositoryAnalyzer(repo_path)
