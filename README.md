@@ -375,18 +375,69 @@ Added a new AI Agent (`services/repo-scanner/agent/remediation_agent.py`) powere
    cd C:\Users\KIIT0001\AgentCloud\apps\backend
    uvicorn main:app --reload --port 8000
    ```
+
 2. **Trigger the Remediation Pipeline** (Simulated issue):
    ```powershell
-   Invoke-RestMethod -Uri "http://localhost:8000/remediate/sbx-test-123" -Method Post -ContentType "application/json" -Body '{"sandbox_id": "sbx-test-123", "issues": [{"id": "DOCKERFILE_MISSING", "severity": "error", "deployment_blocking": true, "component": "backend", "message": "Missing Dockerfile", "resolution": {"type": "auto_generate", "agent_allowed": true, "target_path": "Dockerfile"}}], "analysis": {"repository_name": "test-repo", "repository_type": "single_project", "application_type": "backend", "components": [], "database": {"detected": false, "migrations": {"detected": false}}, "infrastructure": {"dockerfile_detected": false, "dockerfiles": [], "compose_detected": false, "compose_files": [], "nginx_detected": false, "nginx_ports": [], "procfile_detected": false, "procfile_dyno_types": []}, "environment": {"files": [], "has_example": false, "required_variables": [], "missing_secrets": []}, "readiness": {"deployment_ready": false, "status": "blocked", "blocking_count": 1, "warning_count": 0, "issues": []}}}'
+   Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test" -Method Post -ContentType "application/json" -Body '{
+       "sandbox_id": "analyzer-test",
+       "issues": [{"id": "DOCKERFILE_MISSING", "severity": "error", "deployment_blocking": true, "component": "backend", "message": "Missing Dockerfile", "resolution": {"type": "auto_generate", "agent_allowed": true, "target_path": "Dockerfile"}}],
+       "analysis": {"repository_name": "ui-navigator", "repository_type": "single_project", "application_type": "frontend", "confidence": 0.95, "components": [], "primary_component": "frontend", "environment": {"has_env_file": false, "has_env_example": false, "required_variables": [], "missing_secrets": []}, "readiness": {"deployment_ready": false, "status": "blocked", "blocking_count": 1, "warning_count": 0, "issues": []}}
+   }'
    ```
-3. **Poll the Status**:
+
+3. **Check the Status**:
    ```powershell
-   Invoke-RestMethod -Uri "http://localhost:8000/remediate/sbx-test-123/status" -Method Get
+   Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test/status" -Method Get
    ```
-4. **View the Git Diff for the Phase 4 UI**:
+
+4. **View the Result and Tool Actions**:
    ```powershell
-   Invoke-RestMethod -Uri "http://localhost:8000/remediate/sbx-test-123/changes" -Method Get
+   Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test/result" -Method Get
    ```
+
+5. **View the Detailed Git Diff (Phase 4 UI)**:
+   ```powershell
+   Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test/changes" -Method Get
+   ```
+
+---
+
+## Inspecting the Sandbox Environment (Interactive)
+
+You can manually enter the running sandbox container to inspect the filesystem, run git commands, or verify the agent's work.
+
+```powershell
+# Shell into the running container (replace with your container ID)
+docker exec -it d087bf25e3fb407206dcc8d3efde4abbd7dc9a2a53a5b1ca88eff662587f8230 /bin/sh
+
+# Once inside the container, you can navigate and inspect repositories:
+git clone https://github.com/a34656/ui-navigator.git
+rm -rf repository && mv ui-navigator repository
+cd repository
+git status
+cat Dockerfile
+```
+
+---
+
+## Running the Automated Test Suite
+
+We have a centralized bash script that automatically discovers and runs all 20 test files across the 5 test suites in the monorepo. It automatically resolves the correct Python environment.
+
+**Usage (from Git Bash or WSL):**
+```bash
+# Run all test suites
+bash scripts/run_all_tests.sh
+
+# Skip integration tests (faster)
+bash scripts/run_all_tests.sh --unit
+
+# Enable verbose pytest output
+bash scripts/run_all_tests.sh --verbose
+
+# Stop immediately on the first test failure
+bash scripts/run_all_tests.sh --failfast
+```
 
 ---
 
