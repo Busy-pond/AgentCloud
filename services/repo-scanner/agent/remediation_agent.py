@@ -3,26 +3,7 @@ remediation_agent.py
 --------------------
 The AI Remediation Agent — Phase 3 of the AgentCloud pipeline.
 
-Architecture
-------------
-  RemediationAgent
-      |
-      |-- .run(issues, analysis, sandbox_id) -> RemediationResult
-            |
-            |-- 1. Separate agent-allowed vs user-blocked issues
-            |-- 2. Build system + user prompts
-            |-- 3. Function-calling loop with Gemini (circuit breaker: max 3 attempts)
-            |       Each loop iteration:
-            |         - Send messages to LLM
-            |         - Execute any requested tool calls via SandboxTools
-            |         - Append tool results back to message thread
-            |         - Repeat until model returns text (no more tool calls)
-            |-- 4. Call run_analyzer() for post-remediation readiness check
-            |-- 5. Return RemediationResult
-
-The agent uses Google Gemini (via google-genai SDK) with native function calling.
-Gemini receives the 9 SandboxTools as declared function schemas, then iteratively
-calls them through the sandboxed docker exec interface.
+Migrated to google-genai (new SDK) from deprecated google-generativeai.
 """
 
 from __future__ import annotations
@@ -33,7 +14,8 @@ import os
 from typing import Any
 
 try:
-    import google.generativeai as genai
+    from google import genai
+    from google.genai import types as genai_types
     GENAI_AVAILABLE = True
 except ImportError:
     GENAI_AVAILABLE = False
@@ -49,113 +31,94 @@ from .models import (
 
 logger = logging.getLogger("agentcloud.agent.remediation")
 
+
 # ---------------------------------------------------------------------------
-# Gemini tool schema declarations
+# Gemini tool declarations (google-genai SDK style)
 # ---------------------------------------------------------------------------
 
-TOOL_DECLARATIONS = [
-    {
-        "name": "list_files",
-        "description": "List directory entries inside /workspace/repository. Returns a flat list of relative paths.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string", "description": "Relative path inside the workspace to list. Defaults to '.'"},
-            },
-            "required": [],
-        },
-    },
-    {
-        "name": "read_file",
-        "description": "Read the content of a file inside the sandbox workspace.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string", "description": "Relative path to the file inside the workspace."},
-                "max_lines": {"type": "integer", "description": "Maximum number of lines to read. Default 500."},
-            },
-            "required": ["path"],
-        },
-    },
-    {
-        "name": "search_files",
-        "description": "Search for a regex pattern across files in the workspace. Returns matching lines with file paths and line numbers.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "pattern": {"type": "string", "description": "Regex pattern to search for."},
-                "file_pattern": {"type": "string", "description": "Glob file pattern to restrict search (e.g. '*.py'). Default '*'."},
-            },
-            "required": ["pattern"],
-        },
-    },
-    {
-        "name": "write_file",
-        "description": "Create or overwrite a file inside the sandbox workspace. Use this to generate Dockerfiles, .dockerignore, requirements.txt, etc.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string", "description": "Relative path of the file to write inside the workspace."},
-                "content": {"type": "string", "description": "Full content to write into the file."},
-            },
-            "required": ["path", "content"],
-        },
-    },
-    {
-        "name": "modify_file",
-        "description": "Replace the first occurrence of a target string with a replacement string in a file.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string", "description": "Relative path to the file."},
-                "target": {"type": "string", "description": "Exact string to find and replace."},
-                "replacement": {"type": "string", "description": "String to replace the target with."},
-            },
-            "required": ["path", "target", "replacement"],
-        },
-    },
-    {
-        "name": "delete_file",
-        "description": "Delete a file from the sandbox workspace.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string", "description": "Relative path of the file to delete."},
-            },
-            "required": ["path"],
-        },
-    },
-    {
-        "name": "run_command",
-        "description": "Execute a shell command in the sandbox workspace directory. Use for pip freeze, npm install --dry-run, etc.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "command": {"type": "string", "description": "Shell command to execute."},
-                "timeout": {"type": "integer", "description": "Timeout in seconds. Default 60."},
-            },
-            "required": ["command"],
-        },
-    },
-    {
-        "name": "git_diff",
-        "description": "Return a unified diff of all changes made so far in the sandbox workspace. Use to audit changes before finishing.",
-        "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-        },
-    },
-    {
-        "name": "run_analyzer",
-        "description": "Re-run the AgentCloud Deployment Readiness Analyzer to get an updated assessment. ALWAYS call this as your final action.",
-        "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-        },
-    },
-]
+def _build_tools() -> "list | None":
+    """Build the tool list using the new google-genai types. Returns None if SDK not available."""
+    if not GENAI_AVAILABLE:
+        return None
+    Schema = genai_types.Schema
+    Type = genai_types.Type
+    FunctionDeclaration = genai_types.FunctionDeclaration
+    Tool = genai_types.Tool
+
+    def obj(*props: tuple[str, str, str]) -> Schema:
+        """Helper: create an OBJECT schema with named (name, type, description) properties."""
+        return Schema(
+            type=Type.OBJECT,
+            properties={name: Schema(type=getattr(Type, typ), description=desc)
+                         for name, typ, desc in props}
+        )
+
+    return [
+        Tool(function_declarations=[
+            FunctionDeclaration(
+                name="list_files",
+                description="List directory entries inside /workspace/repository. Returns a flat list of relative paths.",
+                parameters=obj(("path", "STRING", "Relative path inside the workspace to list. Defaults to '.'")),
+            ),
+            FunctionDeclaration(
+                name="read_file",
+                description="Read the content of a file inside the sandbox workspace.",
+                parameters=obj(
+                    ("path", "STRING", "Relative path to the file inside the workspace."),
+                    ("max_lines", "INTEGER", "Maximum number of lines to read. Default 500."),
+                ),
+            ),
+            FunctionDeclaration(
+                name="search_files",
+                description="Search for a regex pattern across files in the workspace.",
+                parameters=obj(
+                    ("pattern", "STRING", "Regex pattern to search for."),
+                    ("file_pattern", "STRING", "Glob file pattern to restrict search. Default '*'."),
+                ),
+            ),
+            FunctionDeclaration(
+                name="write_file",
+                description="Create or overwrite a file inside the sandbox workspace.",
+                parameters=obj(
+                    ("path", "STRING", "Relative path of the file to write."),
+                    ("content", "STRING", "Full content to write into the file."),
+                ),
+            ),
+            FunctionDeclaration(
+                name="modify_file",
+                description="Replace the first occurrence of a target string with a replacement string in a file.",
+                parameters=obj(
+                    ("path", "STRING", "Relative path to the file."),
+                    ("target", "STRING", "Exact string to find and replace."),
+                    ("replacement", "STRING", "String to replace the target with."),
+                ),
+            ),
+            FunctionDeclaration(
+                name="delete_file",
+                description="Delete a file from the sandbox workspace.",
+                parameters=obj(("path", "STRING", "Relative path of the file to delete.")),
+            ),
+            FunctionDeclaration(
+                name="run_command",
+                description="Execute a shell command in the sandbox workspace directory.",
+                parameters=obj(
+                    ("command", "STRING", "Shell command to execute."),
+                    ("timeout", "INTEGER", "Timeout in seconds. Default 60."),
+                ),
+            ),
+            FunctionDeclaration(
+                name="git_diff",
+                description="Return a unified diff of all changes made so far in the sandbox workspace.",
+                parameters=Schema(type=Type.OBJECT, properties={}),
+            ),
+            FunctionDeclaration(
+                name="run_analyzer",
+                description="Re-run the AgentCloud Deployment Readiness Analyzer. ALWAYS call this as your final action.",
+                parameters=Schema(type=Type.OBJECT, properties={}),
+            ),
+        ])
+    ]
+
 
 # Maximum total tool calls per attempt to prevent runaway loops
 MAX_TOOL_CALLS_PER_ATTEMPT = 40
@@ -169,6 +132,7 @@ class RemediationAgent:
 
     Operates through a strict tool interface — all mutations happen inside
     the sandboxed Docker container via SandboxTools.
+    Uses the new google-genai SDK (not deprecated google-generativeai).
     """
 
     def __init__(self, sandbox_id: str):
@@ -176,21 +140,20 @@ class RemediationAgent:
         self.tools = SandboxTools(sandbox_id)
         self._tool_call_log: list[ToolCallLog] = []
         self._call_sequence = 0
-        self._model = None
+        self._client = None
+        self._tools = None
+        self._model_name = "gemini-2.5-flash"
 
         if GENAI_AVAILABLE:
             api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
             if api_key:
-                genai.configure(api_key=api_key)
-                self._model = genai.GenerativeModel(
-                    model_name="gemini-2.0-flash",
-                    system_instruction=SYSTEM_PROMPT,
-                    tools=TOOL_DECLARATIONS,
-                )
+                self._client = genai.Client(api_key=api_key)
+                self._tools = _build_tools()
+                logger.info("Gemini client initialized with model: %s", self._model_name)
             else:
                 logger.warning("No GEMINI_API_KEY set — agent will run in dry-run mode.")
         else:
-            logger.warning("google-generativeai not installed — agent will run in dry-run mode.")
+            logger.warning("google-genai not installed — agent will run in dry-run mode.")
 
     # ------------------------------------------------------------------
     # Public entry point
@@ -243,7 +206,7 @@ class RemediationAgent:
         )
 
         # 2. Run the agent loop (LLM or dry-run)
-        if self._model is not None:
+        if self._client is not None:
             post_analysis, resolved_ids, files_changed, diff = self._run_llm_loop(
                 agent_issues, analysis
             )
@@ -290,24 +253,27 @@ class RemediationAgent:
         analysis: dict[str, Any],
     ) -> tuple[dict | None, list[str], list[str], str]:
         """
-        Execute the Gemini function-calling loop until the model produces a
-        terminal text response or we hit the tool call limit.
+        Execute the Gemini function-calling loop (new google-genai SDK).
         """
         user_prompt = build_user_prompt(agent_issues, analysis)
-        chat = self._model.start_chat()
         files_changed: list[str] = []
         tool_call_count = 0
+        post_analysis: dict | None = None
+
+        # New SDK: create a chat session
+        chat = self._client.chats.create(
+            model=self._model_name,
+            config=genai_types.GenerateContentConfig(
+                system_instruction=SYSTEM_PROMPT,
+                tools=self._tools,
+            ),
+        )
 
         response = chat.send_message(user_prompt)
 
         while tool_call_count < MAX_TOOL_CALLS_PER_ATTEMPT:
-            # Check if the model wants to call tools
-            function_calls = [
-                part.function_call
-                for candidate in response.candidates
-                for part in candidate.content.parts
-                if hasattr(part, "function_call") and part.function_call
-            ]
+            # New SDK: function calls are in response.function_calls
+            function_calls = response.function_calls
 
             if not function_calls:
                 # Model returned a text response — we're done
@@ -319,7 +285,7 @@ class RemediationAgent:
                 tool_call_count += 1
                 self._call_sequence += 1
                 name = fc.name
-                args = dict(fc.args)
+                args = dict(fc.args) if fc.args else {}
 
                 result, success = self._dispatch_tool(name, args)
 
@@ -337,23 +303,26 @@ class RemediationAgent:
                     if path and path not in files_changed:
                         files_changed.append(f"[DELETED] {path}")
 
+                # Capture post-analysis if it was the analyzer tool
+                if name == "run_analyzer" and success:
+                    try:
+                        post_analysis = json.loads(result) if isinstance(result, str) else result
+                    except Exception:
+                        pass
+
+                # New SDK: use genai_types.Part.from_function_response
                 tool_results.append(
-                    genai.protos.Part(
-                        function_response=genai.protos.FunctionResponse(
-                            name=name,
-                            response={"result": str(result) if not isinstance(result, str) else result},
-                        )
+                    genai_types.Part.from_function_response(
+                        name=name,
+                        response={"result": str(result) if not isinstance(result, str) else result},
                     )
                 )
 
             # Send tool results back to the model
             response = chat.send_message(tool_results)
 
-        # Extract post-analysis from the final run_analyzer call in the log
-        post_analysis = self._extract_post_analysis()
         diff = self._get_final_diff()
-        resolved_ids = [i["id"] for i in agent_issues]  # Optimistic — verified by post_analysis
-
+        resolved_ids = [i["id"] for i in agent_issues]
         return post_analysis, resolved_ids, files_changed, diff
 
     # ------------------------------------------------------------------
