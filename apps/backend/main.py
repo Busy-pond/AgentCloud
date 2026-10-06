@@ -5,26 +5,34 @@ import secrets
 import sys
 from pathlib import Path
 
-# Add repo-scanner to sys.path to import workspace and analyzer. Insert it
-# ahead of site packages so local scanner modules cannot be shadowed.
+# Add services to sys.path to import workspace, analyzer, and sandbox modules.
 repo_scanner_path = Path(__file__).resolve().parents[2] / "services" / "repo-scanner"
 if str(repo_scanner_path) not in sys.path:
     sys.path.insert(0, str(repo_scanner_path))
+
+docker_tester_src = Path(__file__).resolve().parents[2] / "services" / "docker-tester" / "src"
+if str(docker_tester_src) not in sys.path:
+    sys.path.insert(0, str(docker_tester_src))
 
 from workspace.manager import WorkspaceManager
 from analyzer.repository_analyzer import RepositoryAnalyzer
 from github_clone import clone_private_repo
 
 from config import settings
+from sandbox_cloner import SandboxedRepositoryAnalyzer
 from github_auth import (
     get_installation_token,
     get_installation_repositories
 )
 from deployment import DeploymentOrchestrator, DeploymentStore
 from deployment_services import AgentCloudDeploymentServices
+from sandbox_routes import router as sandbox_router
+from remediation_routes import router as remediation_router
 
 
 app = FastAPI(title="AgentCloud Backend")
+app.include_router(sandbox_router)
+app.include_router(remediation_router)
 
 github_sessions = {}
 deployment_store = DeploymentStore()
@@ -264,21 +272,16 @@ async def analyze_repository(request: AnalyzeRequest):
         token_data = await get_installation_token(installation_id)
         access_token = token_data["token"]
 
-        # Create workspace and clone
-        workspace_dir = WorkspaceManager.create_workspace()
-
         try:
-            repo_dir = clone_private_repo(clone_url, workspace_dir / repo_to_analyze["name"], access_token)
-
-            # Analyze
-            analyzer = RepositoryAnalyzer(repo_dir)
+            # Use SandboxedRepositoryAnalyzer instead of host-side cloning
+            analyzer = SandboxedRepositoryAnalyzer(clone_url, access_token)
             analysis_result = analyzer.analyze()
 
-            return analysis_result.model_dump()
+            return analysis_result
 
-        finally:
-            # Always clean up
-            WorkspaceManager.cleanup(workspace_dir)
+        except Exception as e:
+            print(f"Analysis error: {e}")
+            raise HTTPException(status_code=500, detail="Failed to analyze repository")
 
     except HTTPException:
         raise

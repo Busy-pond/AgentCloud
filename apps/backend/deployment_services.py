@@ -47,6 +47,15 @@ class AgentCloudDeploymentServices:
             raise RuntimeError("Deployment service is not configured")
         return await asyncio.to_thread(self._post, "/deploy", {"repository": repository, "analysis": analysis})
 
+    async def cleanup_sandbox(self, sandbox_id: str) -> dict:
+        if not self.docker_tester_url:
+            raise RuntimeError("Docker tester service is not configured")
+        request = Request(f"{self.docker_tester_url}/sandboxes/{sandbox_id}", method="DELETE")
+        try:
+            return await asyncio.to_thread(self._execute_request, request, "/sandboxes/{sandbox_id}")
+        except Exception as e:
+            raise RuntimeError(f"Cleanup failed for sandbox {sandbox_id}: {e}")
+
     def _post(self, path: str, payload: dict) -> dict:
         request = Request(
             f"{self.docker_tester_url}{path}",
@@ -54,6 +63,9 @@ class AgentCloudDeploymentServices:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
+        return self._execute_request(request, path)
+
+    def _execute_request(self, request: Request, path: str) -> dict:
         try:
             with urlopen(request, timeout=120) as response:  # nosec B310 - configured internal service URL
                 body = json.loads(response.read().decode() or "{}")
