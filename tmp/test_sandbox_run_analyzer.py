@@ -1,5 +1,6 @@
 import sys
 import traceback
+from pathlib import Path
 
 sys.path.insert(0, "services/docker-tester/src")
 sys.path.insert(0, "services/repo-scanner")
@@ -9,7 +10,13 @@ from agent.sandbox_tools import SandboxTools
 
 
 from sandbox.config import SandboxConfig
-config = SandboxConfig(base_image="agentcloud-analyzer-sandbox")
+WORKSPACE_ROOT = "/home/mldom/agentcloud_sandboxes"
+Path(WORKSPACE_ROOT).mkdir(parents=True, exist_ok=True)
+config = SandboxConfig(
+    base_image="agentcloud-analyzer-sandbox",
+    workspace_root=WORKSPACE_ROOT,
+    setup_commands=[],  # image already has git
+)
 manager = SandboxManager(default_config=config)
 sandbox_id = None
 

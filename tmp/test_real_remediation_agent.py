@@ -1,6 +1,7 @@
 import sys
 import os
 import traceback
+from pathlib import Path
 from dotenv import load_dotenv
 
 # Load environment variables from the backend where the key is stored
@@ -15,13 +16,20 @@ from agent.sandbox_tools import SandboxTools
 from agent.remediation_agent import RemediationAgent
 from agent.models import RemediationStatus
 
+WORKSPACE_ROOT = "/home/mldom/agentcloud_sandboxes"
+Path(WORKSPACE_ROOT).mkdir(parents=True, exist_ok=True)
+
 def main():
     # Fail immediately if keys aren't actually loaded
-    if not os.getenv("GROQ_API_KEY") and not os.getenv("GOOGLE_API_KEY"):
-        print("ERROR: GROQ_API_KEY is not set. Cannot run real Gemini test.")
+    if not os.getenv("GROQ_API_KEY") and not os.getenv("GOOGLE_API_KEY") and not os.getenv("GEMINI_API_KEY"):
+        print("ERROR: No LLM API key set. Cannot run real agent test.")
         sys.exit(1)
 
-    config = SandboxConfig(base_image="agentcloud-analyzer-sandbox")
+    config = SandboxConfig(
+        base_image="agentcloud-analyzer-sandbox",
+        workspace_root=WORKSPACE_ROOT,
+        setup_commands=[],  # image already has git
+    )
     manager = SandboxManager(default_config=config)
     sandbox_id = None
 
