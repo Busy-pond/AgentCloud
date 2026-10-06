@@ -1,4 +1,12 @@
-import httpx
+import requests
+import asyncio
+from typing import Any
+import socket
+import requests.packages.urllib3.util.connection as urllib3_cn
+
+def allowed_gai_family():
+    return socket.AF_INET
+urllib3_cn.allowed_gai_family = allowed_gai_family
 
 from config import settings
 from github_app import generate_app_jwt
@@ -22,21 +30,19 @@ async def get_installation_token(
         "X-GitHub-Api-Version": settings.GITHUB_API_VERSION,
     }
 
-    async with httpx.AsyncClient(timeout=30.0) as client:
+    def _fetch():
+        res = requests.post(url, headers=headers, timeout=30.0)
+        res.raise_for_status()
+        return res.json()
 
-        response = await client.post(
-            url,
-            headers=headers,
-        )
-
-    if response.status_code >= 400:
-        print("GitHub installation token request failed")
-        print("Status:", response.status_code)
-        print("Response:", response.text)
-
-    response.raise_for_status()
-
-    return response.json()
+    try:
+        return await asyncio.to_thread(_fetch)
+    except requests.RequestException as e:
+        print("GitHub installation token request failed:", e)
+        if hasattr(e, 'response') and e.response is not None:
+            print("Status:", e.response.status_code)
+            print("Response:", e.response.text)
+        raise e
 
 
 async def get_installation_repositories(
@@ -64,21 +70,17 @@ async def get_installation_repositories(
         "per_page": 100,
     }
 
-    async with httpx.AsyncClient(timeout=30.0) as client:
+    def _fetch():
+        res = requests.get(url, headers=headers, params=params, timeout=30.0)
+        res.raise_for_status()
+        return res.json()
 
-        response = await client.get(
-            url,
-            headers=headers,
-            params=params,
-        )
-
-    if response.status_code >= 400:
-        print("GitHub repository request failed")
-        print("Status:", response.status_code)
-        print("Response:", response.text)
-
-    response.raise_for_status()
-
-    data = response.json()
-
-    return data.get("repositories", [])
+    try:
+        data = await asyncio.to_thread(_fetch)
+        return data.get("repositories", [])
+    except requests.RequestException as e:
+        print("GitHub repository request failed:", e)
+        if hasattr(e, 'response') and e.response is not None:
+            print("Status:", e.response.status_code)
+            print("Response:", e.response.text)
+        raise e

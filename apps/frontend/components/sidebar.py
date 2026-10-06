@@ -17,7 +17,7 @@ PAGES = [
 ]
 
 
-def render_sidebar(backend_online: bool = False, sandbox_active: bool = True):
+def render_sidebar(backend_online: bool = False, sandbox_active: bool = True, github_connected: bool = False):
     """Render the Stitch sidebar with brand header, navigation radio, and system status."""
     with st.sidebar:
         # Brand Header
@@ -58,15 +58,20 @@ def render_sidebar(backend_online: bool = False, sandbox_active: bool = True):
         selected_key = page_keys[page_labels.index(selected_label)]
         st.session_state.current_page = selected_key
 
-        # System Status Box at Bottom
-        backend_dot = "dot-green" if backend_online else "dot-amber"
-        backend_text = "Running" if backend_online else "Demo Mode"
+        # System Status Box at Bottom — all states driven by real connection checks
+        github_dot  = "dot-green"  if github_connected  else "dot-amber"
+        github_text = "Connected"  if github_connected  else "Not Connected"
 
-        sandbox_dot = "dot-green" if sandbox_active else "dot-amber"
-        sandbox_text = "Ready" if sandbox_active else "Standby"
+        backend_dot  = "dot-green" if backend_online  else "dot-amber"
+        backend_text = "Running"   if backend_online  else "Demo Mode"
 
-        overall_dot = "dot-green" if (backend_online or sandbox_active) else "dot-red"
-        overall_text = "Healthy" if (backend_online or sandbox_active) else "Degraded"
+        sandbox_dot  = "dot-green" if sandbox_active  else "dot-amber"
+        sandbox_text = "Ready"     if sandbox_active  else "Standby"
+
+        # Overall health: all three must be green
+        all_ok       = github_connected and backend_online
+        overall_dot  = "dot-green" if all_ok else ("dot-amber" if (github_connected or backend_online) else "dot-red")
+        overall_text = "Healthy"   if all_ok else ("Partial"   if (github_connected or backend_online) else "Degraded")
 
         st.markdown(
             f"""
@@ -74,7 +79,7 @@ def render_sidebar(backend_online: bool = False, sandbox_active: bool = True):
                 <div style="font-weight: 700; color: #94A3B8; margin-bottom: 0.6rem; letter-spacing: 0.05em;">SYSTEM STATUS</div>
                 <div class="sidebar-status-item">
                     <span style="color: #CBD5E1;">GitHub App</span>
-                    <span><span class="status-dot dot-green"></span> Connected</span>
+                    <span><span class="status-dot {github_dot}"></span> {github_text}</span>
                 </div>
                 <div class="sidebar-status-item">
                     <span style="color: #CBD5E1;">Backend API</span>
@@ -83,10 +88,6 @@ def render_sidebar(backend_online: bool = False, sandbox_active: bool = True):
                 <div class="sidebar-status-item">
                     <span style="color: #CBD5E1;">Sandbox</span>
                     <span><span class="status-dot {sandbox_dot}"></span> {sandbox_text}</span>
-                </div>
-                <div class="sidebar-status-item">
-                    <span style="color: #CBD5E1;">Database</span>
-                    <span><span class="status-dot dot-green"></span> Connected</span>
                 </div>
                 <div style="border-top: 1px solid #1E293B; margin-top: 0.5rem; padding-top: 0.5rem;" class="sidebar-status-item">
                     <span style="font-weight: 600; color: #F8FAFC;">Overall Status</span>

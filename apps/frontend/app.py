@@ -58,7 +58,8 @@ def main():
         st.toast("✅ GitHub Account Connected Successfully!", icon="🐙")
 
     # 4. Render Sidebar Navigation & System Status
-    render_sidebar(backend_online=backend_online, sandbox_active=True)
+    github_connected = bool(st.session_state.get("github_connected", False))
+    render_sidebar(backend_online=backend_online, sandbox_active=True, github_connected=github_connected)
 
     # 5. Render Top Header
     render_header(backend_online=backend_online)
