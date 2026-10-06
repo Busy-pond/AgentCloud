@@ -60,7 +60,7 @@ def generate_app_jwt() -> str:
     payload = {
         "iat": now - 60,
         "exp": now + 540,
-        "iss": settings.GITHUB_APP_ID,
+        "iss": str(settings.GITHUB_APP_ID),
     }
 
     token = jwt.encode(

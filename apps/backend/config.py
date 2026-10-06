@@ -15,6 +15,6 @@ class Settings:
     DOCKER_TESTER_URL = os.getenv("DOCKER_TESTER_URL")
     SANDBOX_IMAGE = os.getenv("SANDBOX_IMAGE", "agentcloud-analyzer-sandbox:latest")
     # AI Remediation Agent
-    GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    GEMINI_API_KEY = os.getenv("GROQ_API_KEY") or os.getenv("GOOGLE_API_KEY")
 
 settings = Settings()

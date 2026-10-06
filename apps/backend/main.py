@@ -148,13 +148,13 @@ async def github_repositories(
 
     except Exception as e:
 
-        print(
-            f"Repository discovery error: {e}"
-        )
+        print(f"Repository discovery error: {e}")
+        import traceback
+        traceback.print_exc()
 
         raise HTTPException(
             status_code=500,
-            detail="Unable to retrieve GitHub repositories"
+            detail=f"Unable to retrieve GitHub repositories: {str(e)}"
         )
 
 
