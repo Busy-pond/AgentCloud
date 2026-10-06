@@ -150,6 +150,13 @@ class DockerSandboxProvider(SandboxProvider):
 
             self._container.start()
             self._is_active = True
+
+            if config.setup_commands:
+                for cmd in config.setup_commands:
+                    res = self.execute(cmd, timeout_seconds=120)
+                    if res.exit_code != 0:
+                        raise SandboxResourceError(f"Sandbox setup command failed: '{cmd}'\nStdout: {res.stdout}\nStderr: {res.stderr}")
+
             return self._sandbox_id
 
         except Exception as e:

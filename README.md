@@ -340,6 +340,116 @@ try:
     )
     print(result.stdout)
 
-finally:
     manager.destroy_sandbox(sandbox_id)
+```
+
+---
+
+# Recent Architecture Updates (Phases 1-3)
+
+We have significantly upgraded the backend architecture to support automated AI remediation.
+
+### Phase 1: Isolated Sandbox Cloning
+Repository cloning now occurs **entirely inside the sandbox container** to ensure host security. 
+- Implemented in `apps/backend/sandbox_cloner.py`
+- Uses `agentcloud-analyzer-sandbox:latest` to run `git clone`.
+
+### Phase 2: Deployment Readiness Analyzer
+The analyzer has been upgraded to a **Deep Inspection Engine** that detects:
+- Application frameworks and entry points
+- Infrastructure definitions (Dockerfiles, compose, nginx)
+- Database configurations
+- Missing environment variables and secrets
+- Outputs deterministic `DeploymentReadinessAnalysis` payloads.
+
+### Phase 3: Sandboxed AI Remediation Agent
+Added a new AI Agent (`services/repo-scanner/agent/remediation_agent.py`) powered by Google Gemini.
+- Receives issues from Phase 2 (e.g., "Missing Dockerfile").
+- Uses highly restricted `SandboxTools` to execute commands inside the sandbox (e.g. `write_file`, `git_diff`).
+- Runs as a background background task in FastAPI (`apps/backend/remediation_routes.py`).
+
+## How to Test the Full Backend Pipeline
+
+1. **Start the API Server**:
+   ```powershell
+   cd C:\Users\KIIT0001\AgentCloud\apps\backend
+   uvicorn main:app --reload --port 8000
+   ```
+
+2. **Trigger the Remediation Pipeline** (Simulated issue):
+   ```powershell
+   Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test" -Method Post -ContentType "application/json" -Body '{
+       "sandbox_id": "analyzer-test",
+       "issues": [{"id": "DOCKERFILE_MISSING", "severity": "error", "deployment_blocking": true, "component": "backend", "message": "Missing Dockerfile", "resolution": {"type": "auto_generate", "agent_allowed": true, "target_path": "Dockerfile"}}],
+       "analysis": {"repository_name": "ui-navigator", "repository_type": "single_project", "application_type": "frontend", "confidence": 0.95, "components": [], "primary_component": "frontend", "environment": {"has_env_file": false, "has_env_example": false, "required_variables": [], "missing_secrets": []}, "readiness": {"deployment_ready": false, "status": "blocked", "blocking_count": 1, "warning_count": 0, "issues": []}}
+   }'
+   ```
+
+3. **Check the Status**:
+   ```powershell
+   Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test/status" -Method Get
+   ```
+
+4. **View the Result and Tool Actions**:
+   ```powershell
+   Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test/result" -Method Get
+   ```
+
+5. **View the Detailed Git Diff (Phase 4 UI)**:
+   ```powershell
+   Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test/changes" -Method Get
+   ```
+
+---
+
+## Inspecting the Sandbox Environment (Interactive)
+
+You can manually enter the running sandbox container to inspect the filesystem, run git commands, or verify the agent's work.
+
+```powershell
+# Shell into the running container (replace with your container ID)
+docker exec -it d087bf25e3fb407206dcc8d3efde4abbd7dc9a2a53a5b1ca88eff662587f8230 /bin/sh
+
+# Once inside the container, you can navigate and inspect repositories:
+git clone https://github.com/a34656/ui-navigator.git
+rm -rf repository && mv ui-navigator repository
+cd repository
+git status
+cat Dockerfile
+```
+
+---
+
+## Running the Automated Test Suite
+
+We have a centralized bash script that automatically discovers and runs all 20 test files across the 5 test suites in the monorepo. It automatically resolves the correct Python environment.
+
+**Usage (from Git Bash or WSL):**
+```bash
+# Run all test suites
+bash scripts/run_all_tests.sh
+
+# Skip integration tests (faster)
+bash scripts/run_all_tests.sh --unit
+
+# Enable verbose pytest output
+bash scripts/run_all_tests.sh --verbose
+
+# Stop immediately on the first test failure
+bash scripts/run_all_tests.sh --failfast
+```
+
+---
+
+## FAQ: Updating the Sandbox Image
+
+**Q: Will the changes I make in the repo analyzer (`services/repo-scanner/analyzer`) or the agent (`services/repo-scanner/agent`) automatically be included in the sandbox?**
+
+**A: Yes, but you must rebuild the Docker image!** 
+Whenever you modify python files in `services/repo-scanner`, those changes are copied into the sandbox image *during the Docker build process*. 
+
+Run this from the project root to bake your new code into the image:
+```powershell
+cd C:\Users\KIIT0001\AgentCloud
+docker build -f Dockerfile.sandbox -t agentcloud-analyzer-sandbox .
 ```
