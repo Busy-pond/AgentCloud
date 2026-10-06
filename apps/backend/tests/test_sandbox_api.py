@@ -57,6 +57,10 @@ class MockProvider(SandboxProvider):
         self._is_active = True
         return self._sandbox_id
 
+    def attach(self, sandbox_id: str) -> None:
+        self._sandbox_id = sandbox_id
+        self._is_active = True
+
     def execute(self, command, timeout_seconds=None):
         from sandbox.base import ExecutionResult
         return ExecutionResult(exit_code=0, stdout="ok", stderr="", duration_seconds=0.1)

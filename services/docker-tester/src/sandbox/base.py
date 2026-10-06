@@ -110,6 +110,18 @@ class SandboxProvider(ABC):
         pass
 
     @abstractmethod
+    def attach(self, sandbox_id: str) -> None:
+        """Attach to an existing, active sandbox environment.
+        
+        Args:
+            sandbox_id: The unique identifier of the existing sandbox.
+            
+        Raises:
+            SandboxResourceError: If the sandbox cannot be found or attached to.
+        """
+        pass
+
+    @abstractmethod
     def execute(self, command: str | list[str], timeout_seconds: int | None = None) -> ExecutionResult:
         """Execute a command synchronously inside the sandbox container/VM.
         
