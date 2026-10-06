@@ -1,0 +1,19 @@
+FROM python:3.11-slim
+
+# Prevent Python from buffering logs and writing .pyc files
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1
+
+# Create required directories and install dependencies
+RUN mkdir -p /opt/agentcloud/analyzer \
+    /workspace/repository && \
+    pip install --no-cache-dir pydantic
+
+# Copy the deterministic repository analyzer
+COPY services/repo-scanner/analyzer/ /opt/agentcloud/analyzer/
+
+# Set the default working directory
+WORKDIR /workspace
+
+# The sandbox must remain alive so Docker exec can run commands inside it.
+CMD ["sleep", "infinity"]

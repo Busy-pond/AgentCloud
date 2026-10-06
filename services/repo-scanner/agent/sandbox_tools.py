@@ -26,16 +26,29 @@ from __future__ import annotations
 import json
 import subprocess
 import logging
+import sys
+from pathlib import Path
 from typing import Any
+from dataclasses import dataclass
 
 logger = logging.getLogger("agentcloud.agent.sandbox_tools")
 
 WORKSPACE_PATH = "/workspace/repository"
 
+docker_tester_src = Path(__file__).resolve().parents[2] / "docker-tester" / "src"
+if str(docker_tester_src) not in sys.path:
+    sys.path.insert(0, str(docker_tester_src))
+
+from sandbox.docker_provider import DockerSandboxProvider
 
 class SandboxToolError(Exception):
     """Raised when a sandbox tool call fails."""
 
+@dataclass
+class MockCompletedProcess:
+    returncode: int
+    stdout: str
+    stderr: str
 
 class SandboxTools:
     """
@@ -45,26 +58,29 @@ class SandboxTools:
 
     def __init__(self, sandbox_id: str):
         self.sandbox_id = sandbox_id
+        self.provider = DockerSandboxProvider()
+        self.provider.attach(sandbox_id)
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _exec(self, command: list[str], timeout: int = 30) -> subprocess.CompletedProcess:
-        """Run `docker exec <sandbox_id> <command>` and return the result."""
-        full_cmd = ["docker", "exec", self.sandbox_id] + command
-        logger.debug("SandboxTools._exec: %s", " ".join(full_cmd))
-        try:
-            return subprocess.run(
-                full_cmd,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-            )
-        except subprocess.TimeoutExpired:
+    def _exec(self, command: list[str], timeout: int = 30) -> MockCompletedProcess:
+        """Run a command inside the sandbox using the SandboxProvider abstraction."""
+        logger.debug("SandboxTools._exec via provider: %s", " ".join(command))
+        result = self.provider.execute(command, timeout_seconds=timeout)
+        
+        # execution abstraction returns timed_out=True natively if it exceeds bounds
+        if getattr(result, "timed_out", False):
             raise SandboxToolError(f"Command timed out after {timeout}s: {' '.join(command)}")
+            
+        return MockCompletedProcess(
+            returncode=result.exit_code,
+            stdout=result.stdout,
+            stderr=result.stderr
+        )
 
-    def _exec_shell(self, shell_cmd: str, timeout: int = 60) -> subprocess.CompletedProcess:
+    def _exec_shell(self, shell_cmd: str, timeout: int = 60) -> MockCompletedProcess:
         """Run a shell string inside the sandbox via /bin/sh -c."""
         return self._exec(["/bin/sh", "-c", shell_cmd], timeout=timeout)
 
@@ -74,7 +90,11 @@ class SandboxTools:
 
     def list_files(self, path: str = ".") -> list[str]:
         """List directory entries inside /workspace/repository/<path>."""
-        target = f"{WORKSPACE_PATH}/{path}".rstrip("/")
+        if path == "." or path == "":
+            target = WORKSPACE_PATH
+        else:
+            target = f"{WORKSPACE_PATH}/{path}".rstrip("/")
+            
         result = self._exec(["find", target, "-maxdepth", "2", "-not", "-path", "*/.*"])
         if result.returncode != 0:
             raise SandboxToolError(f"list_files failed: {result.stderr}")

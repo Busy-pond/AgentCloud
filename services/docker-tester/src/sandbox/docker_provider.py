@@ -166,6 +166,28 @@ class DockerSandboxProvider(SandboxProvider):
                 raise
             raise SandboxResourceError(f"Failed to create Docker sandbox '{self._sandbox_id}': {e}") from e
 
+    def attach(self, sandbox_id: str) -> None:
+        """Attach to an existing Docker sandbox container using its label."""
+        try:
+            containers = self.client.containers.list(filters={"label": f"agentcloud.sandbox.id={sandbox_id}"})
+            if not containers:
+                containers = self.client.containers.list(filters={"name": sandbox_id})
+            if not containers:
+                raise SandboxResourceError(f"Cannot attach: no container found for sandbox '{sandbox_id}'")
+            
+            self._sandbox_id = sandbox_id
+            self._container = containers[0]
+            self._is_active = True
+            
+            # Reconstruct workspace path from container mounts
+            for mount in self._container.attrs.get("Mounts", []):
+                if mount.get("Destination") == "/workspace":
+                    self._workspace_path = Path(mount["Source"])
+                    break
+                    
+        except docker.errors.APIError as e:
+            raise SandboxResourceError(f"Failed to query Docker daemon for sandbox '{sandbox_id}': {e}") from e
+
     def execute(self, command: str | list[str], timeout_seconds: int | None = None) -> ExecutionResult:
         """Execute a command inside the sandbox container with timeout enforcement."""
         if not self._is_active or self._container is None:
