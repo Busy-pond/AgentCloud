@@ -27,7 +27,7 @@ class SandboxedRepositoryAnalyzer:
             "docker", "run", "--rm",
             self.sandbox_image,
             "/bin/sh", "-c",
-            f"git clone --depth 1 {auth_url} /workspace/repository > /dev/null 2>&1 && "
+            f"git clone -4 --depth 1 {auth_url} /workspace/repository && "
             f"python /opt/agentcloud/analyzer/repository_analyzer.py /workspace/repository"
         ]
         

@@ -1,3 +1,9 @@
+import socket
+import urllib3.util.connection as urllib3_conn
+def allowed_gai_family():
+    return socket.AF_INET
+urllib3_conn.allowed_gai_family = allowed_gai_family
+
 from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel

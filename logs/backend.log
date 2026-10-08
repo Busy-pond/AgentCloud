@@ -1,0 +1,118 @@
+INFO:     Started server process [490729]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+ERROR:    [Errno 98] error while attempting to bind on address ('127.0.0.1', 8000): address already in use
+INFO:     Waiting fINFO:     127.0.0.1:41656 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59336 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47174 - "GET /github/setup?installation_id=166511117&setup_action=update HTTP/1.1" 302 Found
+INFO:     127.0.0.1:47192 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41758 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41766 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59222 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59238 - "GET /github/repositories?session_id=vcZc1hpU-cxrEa5F2GIwz2jUt6UxNrGGVgMgGcopSUM HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59242 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59252 - "GET /github/repositories?session_id=vcZc1hpU-cxrEa5F2GIwz2jUt6UxNrGGVgMgGcopSUM HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36212 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35968 - "POST /github/analyze HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59066 - "GET /github/setup?installation_id=166511117&setup_action=update HTTP/1.1" 302 Found
+INFO:     127.0.0.1:57122 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58914 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55500 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44868 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33152 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33168 - "GET /github/repositories?session_id=CGafuF7G9JDzgjgZYWFEhl2jfdJOa3V5pq_msm2vPOY HTTP/1.1" 200 OK
+Traceback (most recent call last):
+  File "/home/appdev/AgentCloud/.venv/lib/python3.12/site-packages/urllib3/connection.py", line 239, in _new_conn
+    sock = connection.create_connection(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/appdev/AgentCloud/.venv/lib/python3.12/site-packages/urllib3/util/connection.py", line 85, in create_connection
+    raise err
+  File "/home/appdev/AgentCloud/.venv/lib/python3.12/site-packages/urllib3/util/connection.py", line 73, in create_connection
+    sock.connect(sa)
+TimeoutError: timed out
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/appdev/AgentCloud/.venv/lib/python3.12/site-packages/urllib3/connectionpool.py", line 793, in urlopen
+    response = self._make_request(
+               ^^^^^^^^^^^^^^^^^^^
+  File "/home/appdev/AgentCloud/.venv/lib/python3.12/site-packages/urllib3/connectionpool.py", line 494, in _make_request
+    raise new_e
+  File "/home/appdev/AgentCloud/.venv/lib/python3.12/site-packages/urllib3/connectionpool.py", line 470, in _make_request
+    self._validate_conn(conn)
+  File "/home/appdev/AgentCloud/.venv/lib/python3.12/site-packages/urllib3/connectionpool.py", line 1125, in _validate_conn
+    conn.connect()
+  File "/home/appdev/AgentCloud/.venv/lib/python3.12/site-packages/urllib3/connection.py", line 827, in connect
+    self.sock = sock = self._new_conn()
+                       ^^^^^^^^^^^^^^^^
+  File "/home/appdev/AgentCloud/.venv/lib/python3.12/site-packages/urllib3/connection.py", line 248, in _new_conn
+    raise ConnectTimeoutError(
+urllib3.exceptions.ConnectTimeoutError: (<HTTPSConnection(host='api.github.com', port=443) at 0x70f065e7fe30>, 'Connection to api.github.com timed out. (connect timeout=30.0)')
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/appdev/AgentCloud/.venv/lib/python3.12/site-packages/requests/adapters.py", line 696, in send
+    resp = conn.urlopen(
+           ^^^^^^^^^^^^^
+  File "/home/appdev/AgentCloud/.venv/lib/python3.12/site-packages/urllib3/connectionpool.py", line 847, in urlopen
+    retries = retries.increment(
+              ^^^^^^^^^^^^^^^^^^
+  File "/home/appdev/AgentCloud/.venv/lib/python3.12/site-packages/urllib3/util/retry.py", line 555, in increment
+    raise MaxRetryError(_pool, url, reason) from reason  # type: ignore[arg-type]
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+urllib3.exceptions.MaxRetryError: HTTPSConnectionPool(host='api.github.com', port=443): Max retries exceeded with url: /app/installations/166511117/access_tokens (Caused by ConnectTimeoutError(<HTTPSConnection(host='api.github.com', port=443) at 0x70f065e7fe30>, 'Connection to api.github.com timed out. (connect timeout=30.0)'))
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/appdev/AgentCloud/apps/backend/main.py", line 129, in github_repositories
+    await get_installation_repositories(
+  File "/home/appdev/AgentCloud/apps/backend/github_auth.py", line 52, in get_installation_repositories
+    token_data = await get_installation_token(
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/appdev/AgentCloud/apps/backend/github_auth.py", line 45, in get_installation_token
+    raise e
+  File "/home/appdev/AgentCloud/apps/backend/github_auth.py", line 39, in get_installation_token
+    return await asyncio.to_thread(_fetch)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/asyncio/threads.py", line 25, in to_thread
+    return await loop.run_in_executor(None, func_call)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/concurrent/futures/thread.py", line 58, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/appdev/AgentCloud/apps/backend/github_auth.py", line 34, in _fetch
+    res = requests.post(url, headers=headers, timeout=30.0)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/appdev/AgentCloud/.venv/lib/python3.12/site-packages/requests/api.py", line 134, in post
+    return request("post", url, data=data, json=json, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/appdev/AgentCloud/.venv/lib/python3.12/site-packages/requests/api.py", line 71, in request
+    return session.request(method=method, url=url, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/appdev/AgentCloud/.venv/lib/python3.12/site-packages/requests/sessions.py", line 651, in request
+    resp = self.send(prep, **send_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/appdev/AgentCloud/.venv/lib/python3.12/site-packages/requests/sessions.py", line 784, in send
+    r = adapter.send(request, **kwargs)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/appdev/AgentCloud/.venv/lib/python3.12/site-packages/requests/adapters.py", line 717, in send
+    raise ConnectTimeout(e, request=request)
+requests.exceptions.ConnectTimeout: HTTPSConnectionPool(host='api.github.com', port=443): Max retries exceeded with url: /app/installations/166511117/access_tokens (Caused by ConnectTimeoutError(<HTTPSConnection(host='api.github.com', port=443) at 0x70f065e7fe30>, 'Connection to api.github.com timed out. (connect timeout=30.0)'))
+GitHub installation token request failed: HTTPSConnectionPool(host='api.github.com', port=443): Max retries exceeded with url: /app/installations/166511117/access_tokens (Caused by ConnectTimeoutError(<HTTPSConnection(host='api.github.com', port=443) at 0x70f065e7fe30>, 'Connection to api.github.com timed out. (connect timeout=30.0)'))
+Repository discovery error: HTTPSConnectionPool(host='api.github.com', port=443): Max retries exceeded with url: /app/installations/166511117/access_tokens (Caused by ConnectTimeoutError(<HTTPSConnection(host='api.github.com', port=443) at 0x70f065e7fe30>, 'Connection to api.github.com timed out. (connect timeout=30.0)'))
+INFO:     127.0.0.1:33184 - "GET /github/repositories?session_id=CGafuF7G9JDzgjgZYWFEhl2jfdJOa3V5pq_msm2vPOY HTTP/1.1" 500 Internal Server Error
+INFO:     127.0.0.1:33722 - "GET / HTTP/1.1" 200 OK
+GitHub installation token request failed: HTTPSConnectionPool(host='api.github.com', port=443): Max retries exceeded with url: /app/installations/166511117/access_tokens (Caused by ConnectTimeoutError(<HTTPSConnection(host='api.github.com', port=443) at 0x70f065e7de80>, 'Connection to api.github.com timed out. (connect timeout=30.0)'))
+GitHub setup error: HTTPSConnectionPool(host='api.github.com', port=443): Max retries exceeded with url: /app/installations/166511117/access_tokens (Caused by ConnectTimeoutError(<HTTPSConnection(host='api.github.com', port=443) at 0x70f065e7de80>, 'Connection to api.github.com timed out. (connect timeout=30.0)'))
+INFO:     127.0.0.1:48628 - "GET /github/setup?installation_id=166511117&setup_action=update HTTP/1.1" 302 Found
+INFO:     127.0.0.1:55432 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33334 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33336 - "GET / HTTP/1.1" 200 OK
+GitHub installation token request failed: HTTPSConnectionPool(host='api.github.com', port=443): Max retries exceeded with url: /app/installations/166511117/access_tokens (Caused by ConnectTimeoutError(<HTTPSConnection(host='api.github.com', port=443) at 0x70f065e7f110>, 'Connection to api.github.com timed out. (connect timeout=30.0)'))
+GitHub setup error: HTTPSConnectionPool(host='api.github.com', port=443): Max retries exceeded with url: /app/installations/166511117/access_tokens (Caused by ConnectTimeoutError(<HTTPSConnection(host='api.github.com', port=443) at 0x70f065e7f110>, 'Connection to api.github.com timed out. (connect timeout=30.0)'))
+INFO:     127.0.0.1:38032 - "GET /github/setup?installation_id=166511117&setup_action=update HTTP/1.1" 302 Found
+INFO:     127.0.0.1:35512 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38742 - "GET / HTTP/1.1" 200 OK
