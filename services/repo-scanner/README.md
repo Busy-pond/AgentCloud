@@ -28,43 +28,15 @@ The **Repository Scanner** (`services/repo-scanner`) is AgentCloud's static code
 
 ## Architecture & Data Flow
 
-```
-                               ┌─────────────────────────────┐
-                               │   Repository Directory /    │
-                               │     Workspace Manager       │
-                               └──────────────┬──────────────┘
-                                              │
-                               ┌──────────────┴──────────────┐
-                               ▼                             ▼
-                ┌─────────────────────────────┐┌─────────────────────────────┐
-                │      StructureAnalyzer      ││     FrontendAnalyzer        │
-                │ ─────────────────────────── ││ ─────────────────────────── │
-                │ • Files & directories tree  ││ • React, Next, Vue, Svelte  │
-                │ • Ignored folder filtering  ││ • pnpm / yarn / bun / npm   │
-                │                             ││ • Build & start scripts     │
-                └──────────────┬──────────────┘└──────────────┬──────────────┘
-                               │                              │
-                               ├──────────────────────────────┤
-                               ▼                              ▼
-                ┌─────────────────────────────┐┌─────────────────────────────┐
-                │      BackendAnalyzer        ││     Docker & Env Parser     │
-                │ ─────────────────────────── ││ ─────────────────────────── │
-                │ • FastAPI, Flask, Django    ││ • Dockerfiles & Compose     │
-                │ • Express, NestJS, Koa      ││ • .env, .env.example files  │
-                │ • pip / npm discovery       ││                             │
-                └──────────────┬──────────────┘└──────────────┬──────────────┘
-                               │                              │
-                               └──────────────┬───────────────┘
-                                              ▼
-                               ┌─────────────────────────────┐
-                               │     RepositoryAnalyzer      │
-                               │ (Master Aggregator & Model) │
-                               └──────────────┬──────────────┘
-                                              ▼
-                               ┌─────────────────────────────┐
-                               │     RepositoryAnalysis      │
-                               │      (Pydantic Schema)      │
-                               └─────────────────────────────┘
+```mermaid
+graph TD
+    A[Repository Directory / Workspace Manager] --> B[StructureAnalyzer]
+    A --> C[FrontendAnalyzer]
+    B --> D[BackendAnalyzer]
+    C --> E[Docker & Env Parser]
+    D --> F[RepositoryAnalyzer<br>Master Aggregator & Model]
+    E --> F
+    F --> G[RepositoryAnalysis<br>Pydantic Schema]
 ```
 
 ---

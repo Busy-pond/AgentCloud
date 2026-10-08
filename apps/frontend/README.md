@@ -4,11 +4,32 @@ The AgentCloud Frontend (`apps/frontend`) is a [Streamlit](https://streamlit.io/
 
 ---
 
+## Core Interaction Flow
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant F as Streamlit Frontend
+    participant B as FastAPI Backend
+    
+    U->>F: Authenticate via GitHub
+    F->>B: GET /github/setup
+    B-->>F: Session ID
+    U->>F: View Repositories
+    F->>B: GET /github/repositories
+    B-->>F: Repo List
+    U->>F: Click Analyze
+    F->>B: POST /github/analyze
+    B-->>F: Architecture JSON Data
+```
+
 ## Features
 
-- **GitHub OAuth Flow**: Allows users to securely connect their GitHub account and authorize the AgentCloud GitHub App to access specific repositories.
-- **Repository Management**: Fetches and displays a list of authorized repositories (public and private) from the connected GitHub account.
-- **Codebase Analysis**: Provides a one-click UI to trigger static analysis on selected repositories. The frontend communicates with the backend API to securely clone, scan, and display detailed tech-stack architecture data in real-time.
+| Feature | Component | Description |
+|---------|-----------|-------------|
+| **GitHub OAuth Flow** | Authentication | Allows users to securely connect their GitHub account and authorize the AgentCloud GitHub App to access specific repositories. |
+| **Repository Management** | Dashboard | Fetches and displays a list of authorized repositories (public and private) from the connected GitHub account. |
+| **Codebase Analysis** | One-Click UI | Provides a one-click UI to trigger static analysis on selected repositories. The frontend communicates with the backend API to securely clone, scan, and display detailed tech-stack architecture data in real-time. |
 
 ---
 

@@ -19,19 +19,28 @@ The AgentCloud Backend (`apps/backend`) is a FastAPI-based web service that serv
 - **Integration**: GitHub Apps (PyGithub / Requests)
 - **Dependencies**: Relies on `services/repo-scanner` and `services/docker-tester` for heavy lifting.
 
+## Backend Architecture Flow
+
+```mermaid
+graph TD
+    A[Frontend Client] -->|HTTP Requests| B(FastAPI Backend)
+    B -->|OAuth / Repos| C[GitHub API]
+    B -->|Analyze| D[repo-scanner Service]
+    B -->|Deploy/Execute| E[docker-tester Service]
+```
+
 ---
 
 ## API Endpoints
 
-### GitHub Auth & Repositories
-- `GET /github/setup`: Validates GitHub App installation and redirects to the frontend with a session ID.
-- `GET /github/repositories`: Lists all repositories authorized for the connected GitHub App installation.
-- `GET /github/token`: Generates an ephemeral GitHub installation access token for repository operations.
-
-### Analysis & Deployments
-- `POST /github/analyze`: Clones a selected repository into an isolated workspace and runs the structure/tech-stack analyzer. Returns a detailed `RepositoryAnalysis` JSON.
-- `POST /deployments`: Triggers an async deployment process for a given repository.
-- `GET /deployments/{deployment_id}`: Retrieves the status of a deployment.
+| Category | Endpoint | Method | Description |
+|----------|----------|--------|-------------|
+| **Auth** | `/github/setup` | `GET` | Validates GitHub App installation and redirects to the frontend with a session ID. |
+| **Auth** | `/github/repositories` | `GET` | Lists all repositories authorized for the connected GitHub App installation. |
+| **Auth** | `/github/token` | `GET` | Generates an ephemeral GitHub installation access token for repository operations. |
+| **Analysis** | `/github/analyze` | `POST` | Clones a selected repository into an isolated workspace and runs the structure/tech-stack analyzer. Returns a detailed `RepositoryAnalysis` JSON. |
+| **Deployment** | `/deployments` | `POST` | Triggers an async deployment process for a given repository. |
+| **Deployment** | `/deployments/{deployment_id}` | `GET` | Retrieves the status of a deployment. |
 
 ---
 

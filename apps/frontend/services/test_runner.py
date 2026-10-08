@@ -6,8 +6,6 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from data.mock_data import get_demo_testing
-
 
 def run_project_tests() -> dict[str, Any]:
     """Execute real project test suite via pytest or bash script and return metrics & log output."""
@@ -43,8 +41,10 @@ def run_project_tests() -> dict[str, Any]:
 
         total = passed + failed
         if total == 0:
-            # Fallback to mock data if pytest didn't find active test files or failed setup
-            return get_demo_testing()
+            return {
+                "total": 0, "passed": 0, "failed": 0, "skipped": 0, "pass_rate": 0.0,
+                "duration": "0.0s", "suites": [], "terminal_output": output
+            }
 
         pass_rate = round((passed / total) * 100, 1) if total > 0 else 100.0
 
@@ -63,6 +63,8 @@ def run_project_tests() -> dict[str, Any]:
             "terminal_output": output
         }
     except Exception as e:
-        demo = get_demo_testing()
-        demo["terminal_output"] = f"[WARN] Direct subprocess test execution note: {e}\n\n" + demo["terminal_output"]
-        return demo
+        return {
+            "total": 0, "passed": 0, "failed": 0, "skipped": 0, "pass_rate": 0.0,
+            "duration": "0.0s", "suites": [], 
+            "terminal_output": f"[WARN] Direct subprocess test execution failed: {e}\n"
+        }

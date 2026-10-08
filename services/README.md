@@ -8,22 +8,15 @@ Welcome to the **AgentCloud Services** subsystem. This directory houses the core
 
 AgentCloud's microservice architecture isolates heavy background computation, untrusted code execution, and static codebase analysis into dedicated, modular services:
 
-```
-                               ┌─────────────────────────────┐
-                               │   AgentCloud Apps / API     │
-                               │ (FastAPI & Streamlit Apps)  │
-                               └──────────────┬──────────────┘
-                                              │
-                       ┌──────────────────────┴──────────────────────┐
-                       ▼                                             ▼
-        ┌─────────────────────────────┐               ┌─────────────────────────────┐
-        │        repo-scanner         │               │        docker-tester        │
-        │ ─────────────────────────── │               │ ─────────────────────────── │
-        │ • Multi-Framework Detection │               │ • Ephemeral Sandboxes       │
-        │ • Dependency & Config Parse │               │ • Strict Resource Bounds    │
-        │ • Docker & Compose Scanner  │               │ • Timeout & Process Guard   │
-        │ • Isolated Temp Workspaces  │               │ • State Machine & Metrics   │
-        └─────────────────────────────┘               └─────────────────────────────┘
+```mermaid
+graph TD
+    A[AgentCloud Apps / API<br>FastAPI & Streamlit Apps] -->|Analyzes Code| B[repo-scanner Service]
+    A -->|Executes Code| C[docker-tester Service]
+    
+    B:::service
+    C:::service
+    
+    classDef service fill:#2a2a2a,stroke:#888,stroke-width:2px;
 ```
 
 ---
