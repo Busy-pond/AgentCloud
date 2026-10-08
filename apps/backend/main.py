@@ -1,5 +1,6 @@
 from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.responses import RedirectResponse
+# pyrefly: ignore [missing-import]
 from pydantic import BaseModel
 import secrets
 import sys
@@ -26,10 +27,48 @@ from github_auth import (
 from deployment import DeploymentOrchestrator, DeploymentStore
 from deployment_services import AgentCloudDeploymentServices
 from sandbox_routes import router as sandbox_router
+try:
+    from apps.backend.routers.auth_routes import router as auth_router
+    from apps.backend.routers.project_routes import router as project_router
+    from apps.backend.routers.repository_routes import router as repository_router
+    from apps.backend.routers.user_routes import router as user_router
+except ImportError:
+    from routers.auth_routes import router as auth_router
+    from routers.project_routes import router as project_router
+    from routers.repository_routes import router as repository_router
+    from routers.user_routes import router as user_router
 
 
 app = FastAPI(title="AgentCloud Backend")
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler(
+    request: Request,
+    exc: HTTPException,
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.detail},
+        headers=exc.headers,
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(
+    request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    print(f"Unhandled backend error: {exc}")
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error"},
+    )
+
 app.include_router(sandbox_router)
+app.include_router(auth_router)
+app.include_router(user_router)
+app.include_router(project_router)
+app.include_router(repository_router)
 
 github_sessions = {}
 deployment_store = DeploymentStore()
