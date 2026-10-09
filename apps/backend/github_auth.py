@@ -1,15 +1,28 @@
 import requests
 import asyncio
 from typing import Any
-import socket
-import requests.packages.urllib3.util.connection as urllib3_cn
-
-def allowed_gai_family():
-    return socket.AF_INET
-urllib3_cn.allowed_gai_family = allowed_gai_family
-
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 from config import settings
 from github_app import generate_app_jwt
+
+
+def _session() -> requests.Session:
+    # GitHub connectivity from this host is intermittent: fail fast and retry.
+    retry = Retry(
+        total=5,
+        connect=5,
+        read=2,
+        backoff_factor=0.5,
+        status_forcelist=(502, 503, 504),
+        allowed_methods=None,
+    )
+    s = requests.Session()
+    s.mount("https://", HTTPAdapter(max_retries=retry))
+    return s
+
+
+REQUEST_TIMEOUT = (5.0, 30.0)
 
 
 async def get_installation_token(
@@ -31,7 +44,7 @@ async def get_installation_token(
     }
 
     def _fetch():
-        res = requests.post(url, headers=headers, timeout=30.0)
+        res = _session().post(url, headers=headers, timeout=REQUEST_TIMEOUT)
         res.raise_for_status()
         return res.json()
 
@@ -71,7 +84,7 @@ async def get_installation_repositories(
     }
 
     def _fetch():
-        res = requests.get(url, headers=headers, params=params, timeout=30.0)
+        res = _session().get(url, headers=headers, params=params, timeout=REQUEST_TIMEOUT)
         res.raise_for_status()
         return res.json()
 
