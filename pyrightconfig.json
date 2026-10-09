@@ -3,13 +3,13 @@
     "apps",
     "services"
   ],
+  "extraPaths": [
+    "apps/backend",
+    "services/repo-scanner"
+  ],
   "executionEnvironments": [
     {
-      "root": ".",
-      "extraPaths": [
-        "apps/backend",
-        "services/repo-scanner"
-      ]
+      "root": "."
     }
   ]
 }
