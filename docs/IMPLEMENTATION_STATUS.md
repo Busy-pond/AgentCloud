@@ -2,54 +2,90 @@
 
 This document summarizes the current implementation status across the core components of the AgentCloud ecosystem.
 
-## 0. Frontend (`apps/frontend`)
+## 0. Frontend Applications
 
-The frontend is a Streamlit-based web application providing the user interface for repository management and analysis.
-
-**Implemented Features:**
-*   **GitHub OAuth Flow:** Securely connect GitHub accounts and authorize the AgentCloud app.
-*   **Repository Management:** Fetch and display a list of authorized repositories.
-*   **Codebase Analysis UI:** Trigger and display static architecture analysis data securely fetched from the backend API.
-
-## 1. Backend (`apps/backend`)
-
-The backend is a FastAPI application that serves as the central orchestration layer for AgentCloud.
+### A. Next.js Web Application (`apps/web`)
+The primary web dashboard built with Next.js 15 (App Router) and TypeScript.
 
 **Implemented Features:**
-*   **FastAPI Core:** The main entry point (`main.py`) wiring up routes, dependencies, and configuration.
-*   **GitHub Integration:**
-    *   Authentication and setup flow (`/github/setup`) utilizing GitHub Apps and JWTs (`github_auth.py`, `github_app.py`).
-    *   Endpoints to fetch user repositories (`/github/repositories`) and clone private repositories (`github_clone.py`).
-*   **Sandbox Observability Routes (`sandbox_routes.py`):**
-    *   REST endpoints to inspect running sandboxes (`/sandboxes/{id}`).
-    *   Retrieval of real-time metrics (`/metrics`), process information (`/processes`), and historical logs.
-    *   Server-Sent Events (SSE) streaming for real-time observability.
-*   **Deployment Orchestration:** Classes for managing and storing deployments (`deployment.py`, `deployment_services.py`).
+*   **Projects Management:** Dashboard for organizing projects, viewing active repositories, and tracking pipeline states (`/projects`).
+*   **Project Creation Wizard:** Multi-step wizard to initialize projects, select templates, and configure repository sources (`/projects/new`).
+*   **Project Overview & Inspection:** Tabbed dashboard for deployment status, logs, automated remediation fixes, and pipeline diagnostics (`/projects/[id]`).
+*   **Settings Management:** Environment variable configuration, deployment branches, and repository settings (`/projects/[id]/settings`).
+*   **Local & Remote Persistence:** Client-side persistence layer with support for backend synchronization (`lib/projectStorage.ts`, `lib/projects.ts`).
 
-## 2. Sandbox System / Docker Tester (`services/docker-tester`)
-
-The Docker Tester service is the isolated execution runtime foundation designed to safely run untrusted code and automated test suites.
+### B. Streamlit Analytics Console (`apps/frontend`)
+The developer observability cockpit for real-time telemetry and test execution.
 
 **Implemented Features:**
-*   **Provider-Agnostic Interface (`SandboxProvider`):** Abstract base class allowing different backends. Currently implements `DockerSandboxProvider` (using `docker-py`).
-*   **Strict State Machine (`SandboxLifecycle`):** Enforces legal state transitions (`CREATED` → `PREPARING` → `RUNNING` ↔ `COLLECTING` → `CLEANING` → `DESTROYED`) with immutable, UTC-timestamped audit logs.
-*   **Resource & Configuration Management (`SandboxConfig`):** Unified Pydantic models enforcing limits on CPU cores, memory bounds, PIDs, network policies, and command timeouts.
-*   **Hardened Security:** 
-    *   Non-privileged execution with disabled inter-container communication (`enable_icc: false`).
-    *   Path traversal validation for workspace uploads.
-*   **Dynamic Dependency Loading:** Allows injecting `setup_commands` (like installing git) safely right after container startup for edge-case tool provisioning.
-*   **Idempotent Cleanup (`CleanupManager`):** Thread-safe teardown ensuring containers and isolated networks are thoroughly reclaimed.
+*   **Auto-Startup System:** Automatically detects offline backend/services and launches them in the background.
+*   **Live Metrics & Telemetry:** Visualizes real-time CPU, memory, active process counts, and container events.
+*   **AI Remediation & Git Ops UI:** Displays file diffs, insertions/deletions, and modified files from AI agent repairs.
+*   **Test Runner:** Runs test suites with live stdout/stderr streaming and pass-rate visualizations.
 
-## 3. Repository Analyzer (`services/repo-scanner`)
+---
 
-The Repository Scanner is a static codebase analyzer that inspects cloned repositories to discover tech stacks and environment details.
+## 1. Backend Core & Control Plane (`apps/backend`)
+
+The backend is a FastAPI application that serves as the central control and orchestration plane.
 
 **Implemented Features:**
-*   **Framework Detection:**
-    *   **Backend:** Python (FastAPI, Flask, Django) and Node.js (Express, NestJS, Koa) via `BackendAnalyzer`.
-    *   **Frontend:** React, Next.js, Vue, Angular, and Svelte via `FrontendAnalyzer`.
-*   **Tooling Discovery:** Identifies package managers (npm, pnpm, yarn, pip) and extracts build/start commands.
-*   **Infrastructure & Env Detection:** Scans for `Dockerfile`, `docker-compose.yml`, and environment files (`.env`, `.env.example`).
-*   **Intelligent Noise Filtering (`StructureAnalyzer`):** Automatically ignores non-source directories like `node_modules`, `.git`, `venv`, and `dist`.
-*   **Workspace Management (`WorkspaceManager`):** Manages temporary, UUID-isolated workspace directories for safe repository cloning and inspection.
-*   **Structured Output:** Produces strongly-typed Pydantic schemas (`RepositoryAnalysis`) for the master aggregator.
+*   **Authentication & User Domain (`/api/auth`, `/api/users`):**
+    *   JWT-based user registration, login, refresh, and profile management.
+    *   Bcrypt password hashing and secure dependency injection (`get_current_user`).
+*   **Projects & Repositories Domain (`/api/projects`, `/api/repositories`):**
+    *   Full CRUD persistence for projects and repositories.
+    *   Unique slug generation, ownership validation, and cascading deletes.
+*   **Database & Migrations (`alembic/`, `apps/backend/models/`, `apps/backend/db/`):**
+    *   Async SQLAlchemy 2.0 engine using `asyncpg`.
+    *   Alembic schema migrations with models for `User`, `Project`, `Repository`, and `GitHubConnection`.
+*   **GitHub Integration (`/github`):**
+    *   OAuth and installation lifecycle management (`/github/setup`, `/github/repositories`).
+    *   Dynamic GitHub App installation token generation with automatic retries and timeout protection.
+*   **Sandboxed Repository Analysis (`/github/analyze`):**
+    *   Clones private repositories directly inside Docker sandboxes (`SandboxedRepositoryAnalyzer`).
+*   **AI Remediation Engine (`/remediate`):**
+    *   Asynchronous job runner (`RemediationJobManager`) managing agent execution.
+    *   Status polling, execution results, and git diff summaries (`/changes`).
+*   **Sandbox Observability (`/sandboxes`):**
+    *   Snapshot retrieval, real-time process listing, security state, and SSE live telemetry.
+*   **Deployment Orchestration (`/deployments`):**
+    *   State machine and asynchronous background task deployment executor.
+
+---
+
+## 2. Sandbox Foundation (`services/docker-tester`)
+
+The Docker Tester service is the isolated execution runtime foundation.
+
+**Implemented Features:**
+*   **Provider-Agnostic Interface (`SandboxProvider`):** Decoupled abstract contract implemented by `DockerSandboxProvider`.
+*   **Lifecycle State Machine (`SandboxLifecycle`):** Strictly enforces valid transitions (`CREATED` → `PREPARING` → `RUNNING` ↔ `COLLECTING` → `CLEANING` → `DESTROYED`, plus `FAILED`) with immutable UTC audit logging.
+*   **Resource & Configuration Bounds (`SandboxConfig`):** Enforces CPU limits (nanocpus), memory bounds, PID caps, command timeouts, and network isolation policies.
+*   **Security & Hardening:** Non-privileged containers (`no-new-privileges: true`), path traversal protection on file uploads, and inter-container chatter disabled (`enable_icc: false`).
+*   **Dynamic Dependency Loading:** Support for `setup_commands` to inject niche dependencies on container startup.
+*   **Guaranteed Cleanup (`CleanupManager`):** Thread-safe, idempotent destruction of containers, bridge networks, and temporary workspaces.
+
+---
+
+## 3. Deep Inspection Engine (`services/repo-scanner/analyzer`)
+
+The static codebase inspection engine evaluating repository readiness.
+
+**Implemented Features:**
+*   **Component Classifier & Detectors:** Detects backend frameworks (FastAPI, Flask, Django, Express, NestJS, Koa) and frontend frameworks (React, Next.js, Vue, Angular, Svelte) with confidence scoring.
+*   **Database Detection:** Identifies PostgreSQL, MySQL, SQLite, MongoDB, Redis, and ORM usage.
+*   **Environment & Secrets Audit:** Detects `.env` files, required variables, and flags missing deployment secrets.
+*   **Infrastructure Scanner:** Discovers `Dockerfile`, `docker-compose.yml`, and build configurations.
+*   **Readiness Rules Engine:** Evaluates deployment readiness and produces structured `DeploymentReadinessAnalysis` schemas.
+
+---
+
+## 4. AI Remediation Agent (`services/repo-scanner/agent`)
+
+The autonomous LLM-driven remediation agent fixing deployment blockers inside sandboxes.
+
+**Implemented Features:**
+*   **Multi-Provider LLM Integration (`llm_providers.py`):** Pluggable providers supporting Google Gemini, Groq (Llama-3), and OpenAI.
+*   **Sandbox Tooling (`sandbox_tools.py`):** Secure tool suite allowing LLMs to read files, write code, run shell commands, and compute git diffs in container isolation.
+*   **Remediation Loop (`remediation_agent.py`):** Diagnoses readiness issues, generates targeted fixes (Dockerfiles, config files, script fixes), verifies them via test commands, and returns structured resolution reports.

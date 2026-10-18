@@ -26,7 +26,8 @@ graph TD
 | Service | Directory | Status | Description |
 | :--- | :--- | :--- | :--- |
 | **Docker Tester (Sandbox Foundation)** | [`docker-tester/`](./docker-tester/) | **Active** | Production-ready execution sandbox foundation providing resource-constrained, secure containers with a strict lifecycle state machine, real-time metrics, execution timeouts, and guaranteed idempotent cleanup. |
-| **Repository Scanner** | [`repo-scanner/`](./repo-scanner/) | **Active** | Static codebase analyzer detecting frontend frameworks (React, Next.js, Vue, Angular, Svelte), backend frameworks (FastAPI, Flask, Django, Express, NestJS, Koa), package managers, Docker setups, and environment manifests. |
+| **Repository Scanner & Readiness Engine** | [`repo-scanner/`](./repo-scanner/) | **Active** | Static codebase analyzer and readiness inspection engine detecting frameworks (Python/Node/frontend), databases, environments, and missing deployment configs (`DeploymentReadinessAnalysis`). |
+| **AI Remediation Agent** | [`repo-scanner/agent/`](./repo-scanner/agent/) | **Active** | Multi-provider LLM agent (Gemini, Groq, OpenAI) equipped with sandbox execution tools (`read_file`, `write_file`, `run_command`, `git_diff`) to autonomously fix broken configurations inside the sandbox. |
 
 ---
 

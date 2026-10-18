@@ -4,8 +4,8 @@ The **Analyzer Sandbox** is an isolated container environment containing the rep
 
 ```mermaid
 graph TD
-    A[Docker Sandbox<br>agentcloud-analyzer-sandbox] --> B[/opt/agentcloud/analyzer/<br>Pre-baked repository analyzer]
-    A --> C[/workspace/<br>Target repository working directory]
+    A["Docker Sandbox<br>agentcloud-analyzer-sandbox"] --> B["/opt/agentcloud/analyzer/<br>Pre-baked repository analyzer"]
+    A --> C["/workspace/<br>Target repository working directory"]
 ```
 
 ---
@@ -16,14 +16,13 @@ graph TD
 
 From the project root:
 
-```powershell
-cd C:\Users\KIIT0001\AgentCloud
+```bash
 docker build -f Dockerfile.sandbox -t agentcloud-analyzer-sandbox .
 ```
 
 Verify that the image is built and available locally:
 
-```powershell
+```bash
 docker images agentcloud-analyzer-sandbox
 ```
 
@@ -40,9 +39,8 @@ The orchestrator in `services/docker-tester` manages sandbox creation, security 
 
 From the `services/docker-tester` directory:
 
-```powershell
-cd C:\Users\KIIT0001\AgentCloud\services\docker-tester
-$env:PYTHONPATH="src"; py src/sandbox/test_sandbox.py
+```bash
+PYTHONPATH=src python src/sandbox/test_sandbox.py
 ```
 
 This will:
@@ -58,9 +56,9 @@ This will:
 
 ### Step A: Shell into the active sandbox container
 
-Open a new PowerShell terminal and attach to the container:
+Attach to the running sandbox container:
 
-```powershell
+```bash
 docker exec -it <container-name-or-id> /bin/sh
 ```
 
@@ -150,7 +148,6 @@ cat Dockerfile
 Whenever you modify python files in `services/repo-scanner`, those changes are copied into the sandbox image *during the Docker build process*. 
 
 Run this from the project root to bake your new code into the image:
-```powershell
-cd C:\Users\KIIT0001\AgentCloud
+```bash
 docker build -f Dockerfile.sandbox -t agentcloud-analyzer-sandbox .
 ```

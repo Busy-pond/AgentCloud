@@ -12,11 +12,15 @@ graph TD
     GitHub[["🐙 GitHub API"]]:::external
 
     %% PHASE 1: UI & ORCHESTRATION
-    subgraph "Phase 1: User Interface & Control Plane"
-        UI["💻 Streamlit Dashboard<br/>(Auto-starts background services)"]:::frontend
+    subgraph "Phase 1: User Interfaces, Database & Control Plane"
+        WebUI["💻 Next.js Web App (:3000)<br/>(Projects, Repositories, Settings)"]:::frontend
+        StreamlitUI["📊 Streamlit Console (:8501)<br/>(Live Telemetry & Diagnostics)"]:::frontend
         Backend{"⚙️ FastAPI Backend<br/>(Port 8000)"}:::backend
+        DB[("🗄️ PostgreSQL DB<br/>(Users, Projects, Repos)")]:::backend
         
-        UI == "HTTP REST / SSE Stream" ==> Backend
+        WebUI == "REST API / JWT" ==> Backend
+        StreamlitUI == "REST / SSE Stream" ==> Backend
+        Backend <== "SQLAlchemy / asyncpg" ==> DB
     end
 
     %% PHASE 2: REPOSITORY ANALYSIS
