@@ -4,8 +4,8 @@ The **Analyzer Sandbox** is an isolated container environment containing the rep
 
 ```mermaid
 graph TD
-    A[Docker Sandbox<br>agentcloud-analyzer-sandbox] --> B[/opt/agentcloud/analyzer/<br>Pre-baked repository analyzer]
-    A --> C[/workspace/<br>Target repository working directory]
+    A["Docker Sandbox<br>agentcloud-analyzer-sandbox"] --> B["/opt/agentcloud/analyzer/<br>Pre-baked repository analyzer"]
+    A --> C["/workspace/<br>Target repository working directory"]
 ```
 
 ---
