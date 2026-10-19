@@ -34,11 +34,13 @@ from deployment import DeploymentOrchestrator, DeploymentStore
 from deployment_services import AgentCloudDeploymentServices
 from sandbox_routes import router as sandbox_router
 from remediation_routes import router as remediation_router
+from deployment_routes import router as deployment_router
 
 
 app = FastAPI(title="AgentCloud Backend")
 app.include_router(sandbox_router)
 app.include_router(remediation_router)
+app.include_router(deployment_router)
 
 github_sessions = {}
 deployment_store = DeploymentStore()
