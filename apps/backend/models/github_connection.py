@@ -1,0 +1,79 @@
+import uuid
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import BigInteger, DateTime, ForeignKey, JSON, String, Uuid
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+try:
+    from db.base import Base
+except ImportError:
+    from apps.backend.db.base import Base
+
+if TYPE_CHECKING:
+    from .repository import Repository
+    from .user import User
+
+
+class GitHubConnection(Base):
+    __tablename__ = "github_connections"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    installation_id: Mapped[int] = mapped_column(
+        BigInteger,
+        unique=True,
+        index=True,
+        nullable=False,
+    )
+    account_login: Mapped[str] = mapped_column(
+        String(255),
+        index=True,
+        nullable=False,
+    )
+    account_id: Mapped[int] = mapped_column(
+        BigInteger,
+        index=True,
+        nullable=False,
+    )
+    account_type: Mapped[str] = mapped_column(
+        String(50),
+        default="User",
+        nullable=False,
+    )
+    permissions: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON,
+        nullable=True,
+        default=dict,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    # Relationships
+    user: Mapped["User"] = relationship(
+        "User",
+        back_populates="github_connections",
+    )
+    repositories: Mapped[list["Repository"]] = relationship(
+        "Repository",
+        back_populates="github_connection",
+        cascade="all, delete-orphan",
+    )

@@ -1,48 +1,98 @@
-# Backend Pipeline & Architecture Updates (Phases 1-3)
+# Backend Pipeline & Architecture Updates
 
-We have significantly upgraded the backend architecture to support automated AI remediation.
+AgentCloud features a multi-stage autonomous pipeline for repository analysis, sandbox isolation, issue remediation, and deployment orchestration.
 
 ```mermaid
 graph TD
-    A[Phase 1: Sandbox Cloner] -->|Clones Repo| B[Phase 2: Deep Inspection Engine]
-    B -->|Outputs Issues| C[Phase 3: AI Remediation Agent]
-    C -->|Uses SandboxTools| D[Executes fixes in Sandbox]
+    A[Phase 1: Project & Repo Setup<br/>Auth, Projects & GitHub Sync] -->|Trigger Analysis| B[Phase 2: Sandboxed Cloner<br/>Isolated Docker Container]
+    B -->|Workspace Cloned| C[Phase 3: Deep Inspection Engine<br/>Frameworks, DBs, Secrets, Readiness]
+    C -->|Outputs Blocking Issues| D[Phase 4: AI Remediation Agent<br/>Gemini / Groq LLMs + SandboxTools]
+    D -->|Applies Fixes & Validates| E[Phase 5: Git Diff & Deployment<br/>Unified Diffs & Deployment State]
 ```
 
-| Phase | Component | File Path | Description |
-|-------|-----------|-----------|-------------|
-| **1: Cloning** | Sandbox Cloner | `apps/backend/sandbox_cloner.py` | Clones repository entirely inside the sandbox container. |
-| **2: Analyzer** | Deep Inspection Engine | `services/repo-scanner/analyzer` | Detects frameworks, DB configs, missing secrets, etc. |
-| **3: Remediation** | AI Remediation Agent | `services/repo-scanner/agent/remediation_agent.py` | Uses Gemini to execute tools and generate fixes in sandbox. |
+## Pipeline Stages
+
+| Phase | Component | Location | Description |
+|-------|-----------|----------|-------------|
+| **1: Projects & Auth** | Backend Control Plane | `apps/backend/routers/` | Manages users, JWT auth, projects, and connected GitHub repositories in PostgreSQL. |
+| **2: Cloning** | Sandboxed Cloner | `apps/backend/sandbox_cloner.py` | Securely clones repository code entirely inside ephemeral container storage without touching the host machine. |
+| **3: Analysis** | Deep Inspection Engine | `services/repo-scanner/analyzer/` | Discovers components, databases, environment manifests, missing secrets, and outputs `DeploymentReadinessAnalysis`. |
+| **4: Remediation** | AI Remediation Agent | `services/repo-scanner/agent/remediation_agent.py` | Autonomously plans and executes fixes using sandbox tools (`read_file`, `write_file`, `run_command`). |
+| **5: Review & Diff** | Git Ops & Telemetry | `apps/backend/remediation_routes.py` | Extracts unified git diffs (`/remediate/{id}/changes`) and reports live telemetry over SSE. |
+
+---
 
 ## How to Test the Full Backend Pipeline
 
-1. **Start the API Server**:
-   ```powershell
-   cd C:\Users\KIIT0001\AgentCloud\apps\backend
-   uvicorn main:app --reload --port 8000
-   ```
+### 1. Start the API Server
 
-2. **Trigger the Remediation Pipeline** (Simulated issue):
-   ```powershell
-   Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test" -Method Post -ContentType "application/json" -Body '{
-       "sandbox_id": "analyzer-test",
-       "issues": [{"id": "DOCKERFILE_MISSING", "severity": "error", "deployment_blocking": true, "component": "backend", "message": "Missing Dockerfile", "resolution": {"type": "auto_generate", "agent_allowed": true, "target_path": "Dockerfile"}}],
-       "analysis": {"repository_name": "ui-navigator", "repository_type": "single_project", "application_type": "frontend", "confidence": 0.95, "components": [], "primary_component": "frontend", "environment": {"has_env_file": false, "has_env_example": false, "required_variables": [], "missing_secrets": []}, "readiness": {"deployment_ready": false, "status": "blocked", "blocking_count": 1, "warning_count": 0, "issues": []}}
-   }'
-   ```
+From the project root:
 
-3. **Check the Status**:
-   ```powershell
-   Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test/status" -Method Get
-   ```
+```bash
+uvicorn apps.backend.main:app --reload --port 8000
+```
 
-4. **View the Result and Tool Actions**:
-   ```powershell
-   Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test/result" -Method Get
-   ```
+### 2. Trigger an AI Remediation Job
 
-5. **View the Detailed Git Diff (Phase 4 UI)**:
-   ```powershell
-   Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test/changes" -Method Get
-   ```
+Send a POST request to trigger the remediation agent against an active sandbox:
+
+```bash
+curl -X POST "http://localhost:8000/remediate/analyzer-test" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "sandbox_id": "analyzer-test",
+    "issues": [
+      {
+        "id": "DOCKERFILE_MISSING",
+        "severity": "error",
+        "deployment_blocking": true,
+        "component": "backend",
+        "message": "Missing Dockerfile",
+        "resolution": {
+          "type": "auto_generate",
+          "agent_allowed": true,
+          "target_path": "Dockerfile"
+        }
+      }
+    ],
+    "analysis": {
+      "repository_name": "sample-repo",
+      "repository_type": "single_project",
+      "application_type": "backend",
+      "confidence": 0.95,
+      "components": [],
+      "primary_component": "backend",
+      "environment": {
+        "has_env_file": false,
+        "has_env_example": false,
+        "required_variables": [],
+        "missing_secrets": []
+      },
+      "readiness": {
+        "deployment_ready": false,
+        "status": "blocked",
+        "blocking_count": 1,
+        "warning_count": 0,
+        "issues": []
+      }
+    }
+  }'
+```
+
+### 3. Check Remediation Job Status
+
+```bash
+curl -X GET "http://localhost:8000/remediate/analyzer-test/status"
+```
+
+### 4. View Remediation Results & LLM Actions
+
+```bash
+curl -X GET "http://localhost:8000/remediate/analyzer-test/result"
+```
+
+### 5. Inspect the Applied Git Diff
+
+```bash
+curl -X GET "http://localhost:8000/remediate/analyzer-test/changes"
+```
