@@ -296,23 +296,183 @@ class OpenAIProvider(ProviderAdapter):
                 calls.append(FunctionCall(id=tc.id, name=tc.function.name, args=args))
         return calls
 
+class OllamaProvider(OpenAIProvider):
+    """
+    Local Ollama inference via the OpenAI-compatible REST API.
+
+    Why a subclass rather than a plain OpenAIProvider?
+    -------------------------------------------------------
+    qwen2.5-coder (and many other Ollama-served models) do NOT populate
+    the structured ``tool_calls`` field in the OpenAI-compat response.
+    Instead, when the model decides to call a tool it returns a bare JSON
+    object in the ``content`` field, e.g.::
+
+        {"name": "list_files", "arguments": {"path": "."}}
+
+    ``OllamaProvider`` overrides ``_parse_response`` to detect and parse
+    that pattern, and ``send_tool_results`` to re-inject results in a way
+    the model understands across multi-turn conversations.
+
+    Prerequisites
+    -------------
+    * ``ollama serve``                  — starts the server on port 11434
+    * ``ollama pull qwen2.5-coder:7b``  — or any tool-capable model
+
+    Environment variables (optional overrides)
+    ------------------------------------------
+    OLLAMA_BASE_URL  — defaults to ``http://localhost:11434/v1``
+    OLLAMA_MODEL     — defaults to ``qwen2.5-coder:7b``
+    """
+
+    def __init__(self) -> None:
+        base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
+        model    = os.getenv("OLLAMA_MODEL",    "qwen2.5-coder:7b")
+        # OpenAI client requires a non-empty api_key; Ollama ignores its value
+        super().__init__(api_key="ollama", base_url=base_url, model_name=model)
+        logger.info("OllamaProvider: model=%s  url=%s", model, base_url)
+
+    # ------------------------------------------------------------------
+    # Turn 1 — override send_message to keep history as plain dicts
+    # ------------------------------------------------------------------
+
+    def send_message(self, user_prompt: str, system_prompt: str = "") -> List[FunctionCall]:
+        """
+        Mirrors OpenAIProvider.send_message but stores the assistant reply
+        as a plain ``{"role": "assistant", "content": ...}`` dict rather
+        than a ``ChatCompletionMessage`` object.  This makes ``self.messages``
+        homogeneous across all turns so Ollama never receives a mixed list.
+        """
+        self.messages = []
+        if system_prompt:
+            self.messages.append({"role": "system", "content": system_prompt})
+        self.messages.append({"role": "user", "content": user_prompt})
+
+        response = self._execute_with_retry(lambda: self.client.chat.completions.create(
+            model=self.model_name,
+            messages=self.messages,
+            tools=TOOLS_SCHEMA,
+        ))
+
+        msg = response.choices[0].message
+        # Store as plain dict — NOT the ChatCompletionMessage object
+        self.messages.append({"role": "assistant", "content": msg.content or ""})
+        return self._parse_response(msg)
+
+    # ------------------------------------------------------------------
+    # Response parsing — handle content-JSON tool calls
+    # ------------------------------------------------------------------
+
+    def _parse_response(self, msg) -> List[FunctionCall]:
+        """
+        qwen2.5-coder returns tool invocations as JSON inside ``content``
+        rather than in the structured ``tool_calls`` field.
+
+        Accepted content shapes
+        -----------------------
+        Single call::
+            {"name": "list_files", "arguments": {"path": "."}}
+
+        Array of calls (future-proofing)::
+            [{"name": "list_files", "arguments": {"path": "."}}, ...]
+        """
+        # Prefer structured tool_calls if the model ever starts using them
+        if msg.tool_calls:
+            return super()._parse_response(msg)
+
+        content = (msg.content or "").strip()
+        if not content:
+            return []
+
+        try:
+            parsed = json.loads(content)
+        except json.JSONDecodeError:
+            # Plain text reply — no tool call intended
+            logger.debug("OllamaProvider: non-JSON content, treating as plain text")
+            return []
+
+        # Normalise to a list so we can handle both shapes uniformly
+        if isinstance(parsed, dict):
+            parsed = [parsed]
+
+        calls: List[FunctionCall] = []
+        for i, item in enumerate(parsed):
+            name = item.get("name") or item.get("function", {}).get("name", "")
+            args = item.get("arguments") or item.get("parameters") or {}
+            if not name:
+                logger.warning("OllamaProvider: skipping malformed tool entry: %s", item)
+                continue
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except json.JSONDecodeError:
+                    args = {}
+            calls.append(FunctionCall(id=f"ollama_{i}", name=name, args=args))
+
+        if calls:
+            logger.debug("OllamaProvider: parsed %d tool call(s) from content", len(calls))
+        return calls
+
+    # ------------------------------------------------------------------
+    # Tool-result injection — keep conversation history consistent
+    # ------------------------------------------------------------------
+
+    def send_tool_results(self, tool_results: List[Dict[str, Any]]) -> List[FunctionCall]:
+        """
+        Injects tool results back into the conversation.
+
+        Because Ollama emits tool calls as plain ``assistant`` content
+        (not as ``tool_calls``), the prior assistant turn is already in
+        ``self.messages`` as a plain content string.  We append each
+        result as a ``user`` message so the model sees a clean Q→A→Q
+        pattern that it was trained on, instead of the OpenAI-style
+        ``tool`` role messages that confuse it.
+        """
+        for tr in tool_results:
+            result_text = (
+                f"Tool '{tr['name']}' result:\n{tr['result']}"
+            )
+            self.messages.append({"role": "user", "content": result_text})
+
+        response = self._execute_with_retry(lambda: self.client.chat.completions.create(
+            model=self.model_name,
+            messages=self.messages,
+            tools=TOOLS_SCHEMA,
+        ))
+
+        msg = response.choices[0].message
+        # Record assistant reply in history (content may be JSON or plain text)
+        self.messages.append({"role": "assistant", "content": msg.content or ""})
+        return self._parse_response(msg)
+
+
 def get_provider() -> Optional[ProviderAdapter]:
+    # Priority: explicit cloud keys first, then local Ollama as fallback
     if os.getenv("OPENAI_API_KEY"):
-        logger.info("Using OpenAI Provider")
+        logger.info("Using OpenAIProvider")
         return OpenAIProvider(
             api_key=os.getenv("OPENAI_API_KEY"),
-            model_name="gpt-4o"
+            model_name="gpt-4o",
         )
-    elif os.getenv("GROQ_API_KEY"):
-        logger.info("Using Groq Provider")
+    if os.getenv("GROQ_API_KEY"):
+        logger.info("Using Groq (OpenAI-compatible)")
         return OpenAIProvider(
             api_key=os.getenv("GROQ_API_KEY"),
             base_url="https://api.groq.com/openai/v1",
-            model_name="qwen/qwen3.8-27b"
+            model_name=os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b"),
         )
-    elif os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"):
+    if os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"):
         api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
-        logger.info("Using Gemini Provider")
+        logger.info("Using GeminiProvider")
         return GeminiProvider(api_key=api_key)
-    
+    # Local fallback — try Ollama if it's reachable
+    try:
+        import urllib.request as _ureq
+        base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
+        _ureq.urlopen(f"{base_url}/models", timeout=2)  # nosec B310
+        logger.info("Using OllamaProvider (local, no cloud key set)")
+        return OllamaProvider()
+    except Exception as _e:
+        logger.warning(
+            "Ollama not reachable (%s) — agent will run in dry-run mode", _e
+        )
     return None
