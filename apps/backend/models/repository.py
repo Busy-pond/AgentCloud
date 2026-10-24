@@ -32,6 +32,7 @@ class Repository(Base):
             "github_repo_id",
             name="uq_project_repository",
         ),
+        {"extend_existing": True},
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

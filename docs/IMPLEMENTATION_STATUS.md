@@ -89,3 +89,11 @@ The autonomous LLM-driven remediation agent fixing deployment blockers inside sa
 *   **Multi-Provider LLM Integration (`llm_providers.py`):** Pluggable providers supporting Google Gemini, Groq (Llama-3), and OpenAI.
 *   **Sandbox Tooling (`sandbox_tools.py`):** Secure tool suite allowing LLMs to read files, write code, run shell commands, and compute git diffs in container isolation.
 *   **Remediation Loop (`remediation_agent.py`):** Diagnoses readiness issues, generates targeted fixes (Dockerfiles, config files, script fixes), verifies them via test commands, and returns structured resolution reports.
+
+---
+
+## 5. Remaining & Leftover Engineering Work
+
+For a comprehensive inventory of all pending, incomplete, and roadmap work across every subsystem, see:
+👉 **[Leftover Work & Engineering Roadmap](file:///home/appdev/AgentCloud/docs/LEFTOVER_WORK.md)**
+

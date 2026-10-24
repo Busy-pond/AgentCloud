@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 class GitHubConnection(Base):
     __tablename__ = "github_connections"
+    __table_args__ = {"extend_existing": True}
 
     id: Mapped[uuid.UUID] = mapped_column(
         Uuid,
