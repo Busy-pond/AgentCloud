@@ -46,6 +46,7 @@ except ImportError:
     from routers.user_routes import router as user_router
 
 from remediation_routes import router as remediation_router
+from deployment_routes import router as deployment_router
 
 
 app = FastAPI(title="AgentCloud Backend")
@@ -79,6 +80,7 @@ app.include_router(user_router)
 app.include_router(project_router)
 app.include_router(repository_router)
 app.include_router(remediation_router)
+app.include_router(deployment_router)
 
 github_sessions = {}
 deployment_store = DeploymentStore()

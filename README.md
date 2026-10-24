@@ -44,6 +44,7 @@ Explore the guides, architecture specifications, API references, and subsystem R
 - [GitHub Integration & Team Rules](docs/github_rules.md) — Daily git workflow, branching guidelines, commit rules, and PR standards.
 
 ### 🚀 Core Platform Features
+- [Deployment Orchestration & Integration Guide](docs/features/orchestration.md) — Member 4 background workflow engine connecting analyzer, sandbox, agent remediation, Docker tester, pre-deployment gates, and SSE streaming.
 - [Backend Pipeline & Remediation](docs/features/backend_pipeline.md) — Multi-stage analysis and AI remediation pipeline guide with testing commands.
 - [Sandbox Environment Guide](docs/features/sandbox.md) — Guide to building and executing isolated Docker sandboxes.
 - [Sandbox Dependency Provisioning Strategy](docs/sandbox_dependencies_strategy.md) — Architectural decision record on dynamic loading vs pre-baked containers.

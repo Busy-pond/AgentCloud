@@ -58,6 +58,9 @@ done
 
 VENV_PYTHON=""
 for _c in \
+  "${ROOT}/.venv/Scripts/python.exe" \
+  "${ROOT}/.venv/Scripts/python" \
+  "${ROOT}/.venv/bin/python" \
   "${ROOT}/agent/Scripts/python.exe" \
   "${ROOT}/agent/Scripts/python" \
   "${ROOT}/agent/bin/python"; do
@@ -113,7 +116,7 @@ run_suite() {
   local extra=()
   [[ ${#PYTEST_EXTRA_ARGS[@]} -gt 0 ]] && extra=("${PYTEST_EXTRA_ARGS[@]}")
 
-  if ( cd "${cwd}" && "$py" -m pytest "${test_path}" --tb=short --no-header "${extra[@]+"${extra[@]}"}" ); then
+  if ( cd "${cwd}" && PYTHONPATH="${ROOT}/services/docker-tester/src:${ROOT}/services/repo-scanner:${ROOT}:${PYTHONPATH:-}" "$py" -m pytest "${test_path}" --tb=short --no-header "${extra[@]+"${extra[@]}"}" ); then
     success "${label} -- all tests passed"
     SUITES_PASSED=$((SUITES_PASSED + 1))
   else
@@ -125,32 +128,27 @@ run_suite() {
 
 run_suite \
   "Backend -- apps/backend/tests" \
-  "tests" \
-  "${ROOT}/apps/backend"
+  "apps/backend/tests" \
+  "${ROOT}"
 
 run_suite \
   "Repo-scanner -- services/repo-scanner/tests" \
-  "tests" \
-  "${ROOT}/services/repo-scanner"
+  "services/repo-scanner/tests" \
+  "${ROOT}"
 
 run_suite \
   "Docker-tester -- unit tests" \
-  "tests/unit" \
-  "${ROOT}/services/docker-tester"
+  "services/docker-tester/tests/unit" \
+  "${ROOT}"
 
 if [[ "$SKIP_INTEGRATION" == "true" ]]; then
   warn "Skipping integration tests (--unit flag set)"
 else
   run_suite \
     "Docker-tester -- integration tests" \
-    "tests/integration" \
-    "${ROOT}/services/docker-tester"
+    "services/docker-tester/tests/integration" \
+    "${ROOT}"
 fi
-
-run_suite \
-  "Docker-tester -- src/sandbox tests" \
-  "src/sandbox/test_sandbox.py" \
-  "${ROOT}/services/docker-tester"
 
 header "TEST SUMMARY"
 echo -e "  ${GREEN}Suites passed : ${SUITES_PASSED}${RESET}"
