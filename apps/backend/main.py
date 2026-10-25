@@ -1,6 +1,5 @@
-from fastapi import BackgroundTasks, FastAPI, HTTPException
-from fastapi.responses import RedirectResponse
-# pyrefly: ignore [missing-import]
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 import secrets
 import sys
@@ -17,7 +16,7 @@ if str(docker_tester_src) not in sys.path:
 
 from workspace.manager import WorkspaceManager
 from analyzer.repository_analyzer import RepositoryAnalyzer
-from github_clone import clone_private_repo
+from apps.backend.github_clone import clone_private_repo
 
 from config import settings
 from github_auth import (
