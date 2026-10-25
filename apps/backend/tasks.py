@@ -1,84 +1,72 @@
 from celery.utils.log import get_task_logger
 from worker import celery_app
-import time
+import asyncio
+from typing import Optional
 from config import settings
 
-from deployment import DeploymentStore, DeploymentState
-from deployment_services import AgentCloudDeploymentServices
-import asyncio
+from deployment_state import DeploymentState
+from deployment_routes import deployment_store
+from deployment_events import event_broker
+from adapters.service_adapters import RealAnalyzerAdapter, RealDockerTesterAdapter, RealAgentAdapter
+from orchestrator import PipelineOrchestrator, OrchestratorConfig
 
 logger = get_task_logger(__name__)
 
-# Note: In a real distributed system, DeploymentStore should be backed by Postgres (Member 3's job).
-# For now, we instantiate it here to allow testing the orchestrator.
-celery_store = DeploymentStore()
-
 
 @celery_app.task(bind=True, name="run_deployment_pipeline")
-def run_deployment_pipeline(self, deployment_id: str, repository: dict, access_token: str):
+def run_deployment_pipeline(
+    self,
+    deployment_id: str,
+    repository: dict,
+    access_token: str,
+    target_revision: Optional[str] = None,
+    require_manual_approval: bool = False,
+):
     """
-    Entry point for the deployment pipeline.
-    This orchestrates the different phases: Scanning, Testing, and Deployment.
+    Entry point for the deployment pipeline executed by Celery workers.
+    Delegates to Member 4's PipelineOrchestrator with OCC concurrency safeguards,
+    immutable artifact tracking, remediation loop, and pre-deployment gatekeeper.
     """
-    logger.info(f"Starting deployment pipeline for deployment_id: {deployment_id}")
-    
-    # Initialize services
-    celery_services = AgentCloudDeploymentServices(access_token, getattr(settings, "DOCKER_TESTER_URL", None))
-    
-    # We must seed the local in-memory store since it's not shared with FastAPI yet.
-    deployment = celery_store.create(repository)
-    celery_store._deployments[deployment_id] = deployment
-    deployment.id = deployment_id
+    logger.info(f"Starting Celery deployment pipeline for deployment_id: {deployment_id}")
+
+    # Ensure record exists in store
+    record = deployment_store.get(deployment_id)
+    if not record:
+        record = deployment_store.create(repository, initial_commit_sha=target_revision)
+        record.id = deployment_id
+
+    # Initialize adapters
+    analyzer = RealAnalyzerAdapter(access_token=access_token)
+    docker_tester_url = getattr(settings, "DOCKER_TESTER_URL", "http://localhost:8001")
+    docker_service = RealDockerTesterAdapter(docker_tester_url=docker_tester_url)
+    agent = RealAgentAdapter()
+
+    orchestrator = PipelineOrchestrator(
+        store=deployment_store,
+        analyzer=analyzer,
+        sandbox=docker_service,
+        tester=docker_service,
+        agent=agent,
+        deployer=docker_service,
+        config=OrchestratorConfig(require_manual_approval=require_manual_approval),
+    )
+
+    async def _run():
+        await event_broker.publish(deployment_id, "STATE_CHANGED", {"state": DeploymentState.SCANNING})
+        result = await orchestrator.execute(deployment_id)
+        await event_broker.publish(
+            deployment_id,
+            "COMPLETED",
+            {
+                "state": result.state,
+                "artifact_hash": result.approved_artifact_hash,
+                "error": result.error,
+            },
+        )
+        return {"status": result.state, "deployment_id": deployment_id, "artifact_hash": result.approved_artifact_hash}
 
     try:
-        # Phase 3.1: Scanning
-        celery_store.transition(deployment_id, DeploymentState.SCANNING)
-        analysis = asyncio.run(celery_services.scan(repository))
-        celery_store.transition(deployment_id, DeploymentState.CONFIGURATION_READY, analysis=analysis)
-
-        # Phase 3.2: Testing
-        celery_store.transition(deployment_id, DeploymentState.TESTING)
-        test_result = asyncio.run(celery_services.test(repository, analysis))
-        
-        sandbox_id = test_result.get("sandbox_id")
-        if sandbox_id:
-            celery_store.transition(deployment_id, DeploymentState.TESTING, sandbox_id=sandbox_id)
-        
-        if not test_result.get("passed", False):
-            reason = test_result.get("error") or "Docker test service reported a failed test run"
-            celery_store.transition(deployment_id, DeploymentState.FAILED, test_result=test_result, error=reason)
-            return {"status": "FAILED", "deployment_id": deployment_id}
-            
-        celery_store.transition(deployment_id, DeploymentState.PASSED, test_result=test_result)
-
-        # Phase 4: Final Deployment Execution
-        celery_store.transition(deployment_id, DeploymentState.DEPLOYING)
-        deployment_result = asyncio.run(celery_services.deploy(repository, analysis))
-        
-        deploy_sandbox_id = deployment_result.get("sandbox_id")
-        if deploy_sandbox_id:
-            celery_store.transition(deployment_id, DeploymentState.DEPLOYING, sandbox_id=deploy_sandbox_id)
-        
-        # Phase 4.2: Runtime Communication wiring (assumed to be handled inside deploy())
-        celery_store.transition(deployment_id, DeploymentState.RUNNING, deployment_result=deployment_result)
-
+        return asyncio.run(_run())
     except Exception as exc:
-        logger.error(f"Deployment failed: {exc}", exc_info=True)
-        # Phase 5.1: Write error log and transition safely to ERROR
-        current = celery_store.get(deployment_id)
-        if current and current.state not in {DeploymentState.ERROR, DeploymentState.FAILED, DeploymentState.RUNNING}:
-            celery_store.transition(deployment_id, DeploymentState.ERROR, error=str(exc))
-            
-        # Ensure cleanup is triggered
-        try:
-            current = celery_store.get(deployment_id)
-            if current and current.sandbox_id:
-                asyncio.run(celery_services.cleanup_sandbox(current.sandbox_id))
-        except Exception as cleanup_exc:
-            logger.error(f"Failed to cleanup sandbox resources: {cleanup_exc}")
-            
-    finally:
-        deployment_record = celery_store.get(deployment_id)
-        final_state = deployment_record.state if deployment_record else "UNKNOWN"
-        logger.info(f"Deployment {deployment_id} ended with state: {final_state}")
-        return {"status": final_state, "deployment_id": deployment_id}
+        logger.error(f"Celery deployment pipeline failed: {exc}", exc_info=True)
+        return {"status": "ERROR", "deployment_id": deployment_id, "error": str(exc)}
