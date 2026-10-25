@@ -1,12 +1,5 @@
-import socket
-import urllib3.util.connection as urllib3_conn
-def allowed_gai_family():
-    return socket.AF_INET
-urllib3_conn.allowed_gai_family = allowed_gai_family
-
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
-from fastapi.responses import RedirectResponse, JSONResponse
-# pyrefly: ignore [missing-import]
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 import secrets
 import sys
@@ -23,10 +16,9 @@ if str(docker_tester_src) not in sys.path:
 
 from workspace.manager import WorkspaceManager
 from analyzer.repository_analyzer import RepositoryAnalyzer
-from github_clone import clone_private_repo
+from apps.backend.github_clone import clone_private_repo
 
 from config import settings
-from sandbox_cloner import SandboxedRepositoryAnalyzer
 from github_auth import (
     get_installation_token,
     get_installation_repositories
@@ -44,9 +36,6 @@ except ImportError:
     from routers.project_routes import router as project_router
     from routers.repository_routes import router as repository_router
     from routers.user_routes import router as user_router
-
-from remediation_routes import router as remediation_router
-from deployment_routes import router as deployment_router
 
 
 app = FastAPI(title="AgentCloud Backend")
@@ -79,8 +68,6 @@ app.include_router(auth_router)
 app.include_router(user_router)
 app.include_router(project_router)
 app.include_router(repository_router)
-app.include_router(remediation_router)
-app.include_router(deployment_router)
 
 github_sessions = {}
 deployment_store = DeploymentStore()
@@ -196,13 +183,13 @@ async def github_repositories(
 
     except Exception as e:
 
-        print(f"Repository discovery error: {e}")
-        import traceback
-        traceback.print_exc()
+        print(
+            f"Repository discovery error: {e}"
+        )
 
         raise HTTPException(
             status_code=500,
-            detail=f"Unable to retrieve GitHub repositories: {str(e)}"
+            detail="Unable to retrieve GitHub repositories"
         )
 
 
@@ -320,16 +307,21 @@ async def analyze_repository(request: AnalyzeRequest):
         token_data = await get_installation_token(installation_id)
         access_token = token_data["token"]
 
+        # Create workspace and clone
+        workspace_dir = WorkspaceManager.create_workspace()
+
         try:
-            # Use SandboxedRepositoryAnalyzer instead of host-side cloning
-            analyzer = SandboxedRepositoryAnalyzer(clone_url, access_token)
+            repo_dir = clone_private_repo(clone_url, workspace_dir / repo_to_analyze["name"], access_token)
+
+            # Analyze
+            analyzer = RepositoryAnalyzer(repo_dir)
             analysis_result = analyzer.analyze()
 
-            return analysis_result
+            return analysis_result.model_dump()
 
-        except Exception as e:
-            print(f"Analysis error: {e}")
-            raise HTTPException(status_code=500, detail="Failed to analyze repository")
+        finally:
+            # Always clean up
+            WorkspaceManager.cleanup(workspace_dir)
 
     except HTTPException:
         raise
