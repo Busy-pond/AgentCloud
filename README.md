@@ -49,6 +49,7 @@ Explore the guides, architecture specifications, API references, and subsystem R
 - [Sandbox Environment Guide](docs/features/sandbox.md) — Guide to building and executing isolated Docker sandboxes.
 - [Sandbox Dependency Provisioning Strategy](docs/sandbox_dependencies_strategy.md) — Architectural decision record on dynamic loading vs pre-baked containers.
 - [Automated Testing Guide](docs/features/testing.md) — Discovering and running the test suite via the centralized runner script.
+- [Product Verification Plan](docs/PRODUCT_VERIFICATION_PLAN.md) — Comprehensive quality assurance criteria, OCC verification, and subsystem test matrices.
 
 ### 📦 Subsystem Documentation
 - [Backend Service (`apps/backend`)](apps/backend/README.md) — FastAPI control plane, database schema, Alembic migrations, and route handlers.

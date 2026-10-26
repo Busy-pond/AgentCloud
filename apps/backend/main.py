@@ -16,7 +16,10 @@ if str(docker_tester_src) not in sys.path:
 
 from workspace.manager import WorkspaceManager
 from analyzer.repository_analyzer import RepositoryAnalyzer
-from apps.backend.github_clone import clone_private_repo
+try:
+    from apps.backend.github_clone import clone_private_repo
+except ImportError:
+    from github_clone import clone_private_repo
 
 from config import settings
 from github_auth import (
@@ -36,6 +39,9 @@ except ImportError:
     from routers.project_routes import router as project_router
     from routers.repository_routes import router as repository_router
     from routers.user_routes import router as user_router
+
+from remediation_routes import router as remediation_router
+from deployment_routes import router as deployment_router
 
 
 app = FastAPI(title="AgentCloud Backend")
@@ -68,6 +74,8 @@ app.include_router(auth_router)
 app.include_router(user_router)
 app.include_router(project_router)
 app.include_router(repository_router)
+app.include_router(remediation_router)
+app.include_router(deployment_router)
 
 github_sessions = {}
 deployment_store = DeploymentStore()

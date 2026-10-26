@@ -5,7 +5,7 @@
 # Runs every Python test suite across the monorepo in one shot.
 #
 # Test suites:
-#   1. apps/backend/tests/                       (4 files)
+#   1. apps/backend/tests/                       (10 files)
 #   2. services/repo-scanner/tests/              (2 files)
 #   3. services/docker-tester/tests/unit/        (9 files)
 #   4. services/docker-tester/tests/integration/ (1 file)

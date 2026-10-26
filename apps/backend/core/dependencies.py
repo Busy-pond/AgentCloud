@@ -6,9 +6,14 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.security import decode_access_token
-from db.session import get_db
-from models.user import User
+try:
+    from apps.backend.core.security import decode_access_token
+    from apps.backend.db.session import get_db
+    from apps.backend.models.user import User
+except ImportError:
+    from core.security import decode_access_token
+    from db.session import get_db
+    from models.user import User
 
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")

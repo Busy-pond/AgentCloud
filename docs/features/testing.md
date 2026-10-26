@@ -18,3 +18,8 @@ graph LR
 | `--unit` | `bash scripts/run_all_tests.sh --unit` | Skip integration tests (faster) |
 | `--verbose` | `bash scripts/run_all_tests.sh --verbose` | Enable verbose pytest output |
 | `--failfast`| `bash scripts/run_all_tests.sh --failfast` | Stop immediately on the first test failure |
+
+---
+
+For exhaustive acceptance criteria, quality gates, and subsystem test matrices across all 6 member domains, see:
+👉 **[Product Verification Plan](file:///home/appdev/AgentCloud/docs/PRODUCT_VERIFICATION_PLAN.md)**

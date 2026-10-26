@@ -107,12 +107,31 @@ async def start_orchestration(
     )
     record.requires_manual_approval = request.require_manual_approval
 
-    background_tasks.add_task(
-        _run_pipeline_background,
-        record.id,
-        request.access_token,
-        request.require_manual_approval,
-    )
+    if getattr(settings, "USE_CELERY", False):
+        try:
+            from tasks import run_deployment_pipeline
+            run_deployment_pipeline.delay(
+                record.id,
+                request.repository,
+                request.access_token,
+                request.target_revision,
+                request.require_manual_approval,
+            )
+        except Exception as exc:
+            logger.warning("Failed to dispatch to Celery worker, falling back to BackgroundTasks: %s", exc)
+            background_tasks.add_task(
+                _run_pipeline_background,
+                record.id,
+                request.access_token,
+                request.require_manual_approval,
+            )
+    else:
+        background_tasks.add_task(
+            _run_pipeline_background,
+            record.id,
+            request.access_token,
+            request.require_manual_approval,
+        )
 
     return {
         "deployment_id": record.id,

@@ -6,9 +6,9 @@ from sqlalchemy import BigInteger, DateTime, ForeignKey, JSON, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 try:
-    from db.base import Base
-except ImportError:
     from apps.backend.db.base import Base
+except ImportError:
+    from db.base import Base
 
 if TYPE_CHECKING:
     from .repository import Repository
@@ -33,7 +33,6 @@ class GitHubConnection(Base):
     installation_id: Mapped[int] = mapped_column(
         BigInteger,
         unique=True,
-        index=True,
         nullable=False,
     )
     account_login: Mapped[str] = mapped_column(

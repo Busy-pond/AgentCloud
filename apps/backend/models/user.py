@@ -6,9 +6,9 @@ from sqlalchemy import Boolean, DateTime, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 try:
-    from db.base import Base
-except ImportError:
     from apps.backend.db.base import Base
+except ImportError:
+    from db.base import Base
 
 if TYPE_CHECKING:
     from .github_connection import GitHubConnection
@@ -27,13 +27,11 @@ class User(Base):
     email: Mapped[str] = mapped_column(
         String(255),
         unique=True,
-        index=True,
         nullable=False,
     )
     username: Mapped[str] = mapped_column(
         String(100),
         unique=True,
-        index=True,
         nullable=False,
     )
     hashed_password: Mapped[str | None] = mapped_column(

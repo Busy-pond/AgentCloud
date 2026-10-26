@@ -6,11 +6,12 @@ from sqlalchemy import DateTime, ForeignKey, JSON, String, Text, UniqueConstrain
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 try:
-    from db.base import Base
-except ImportError:
     from apps.backend.db.base import Base
+except ImportError:
+    from db.base import Base
 
 if TYPE_CHECKING:
+    from .deployment import Deployment
     from .repository import Repository
     from .user import User
 
@@ -76,6 +77,11 @@ class Project(Base):
     )
     repositories: Mapped[list["Repository"]] = relationship(
         "Repository",
+        back_populates="project",
+        cascade="all, delete-orphan",
+    )
+    deployments: Mapped[list["Deployment"]] = relationship(
+        "Deployment",
         back_populates="project",
         cascade="all, delete-orphan",
     )

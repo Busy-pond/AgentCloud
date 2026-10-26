@@ -38,7 +38,8 @@ The backend is a FastAPI application that serves as the central control and orch
     *   Unique slug generation, ownership validation, and cascading deletes.
 *   **Database & Migrations (`alembic/`, `apps/backend/models/`, `apps/backend/db/`):**
     *   Async SQLAlchemy 2.0 engine using `asyncpg`.
-    *   Alembic schema migrations with models for `User`, `Project`, `Repository`, and `GitHubConnection`.
+    *   Alembic schema migrations with models for `User`, `Project`, `Repository`, `GitHubConnection`, `Deployment`, `RemediationAttempt`, and `DeploymentEvent`.
+    *   PostgreSQL / SQLite OCC persistence store (`SqlAlchemyDeploymentStore`) enforcing atomic version transitions.
 *   **GitHub Integration (`/github`):**
     *   OAuth and installation lifecycle management (`/github/setup`, `/github/repositories`).
     *   Dynamic GitHub App installation token generation with automatic retries and timeout protection.
@@ -50,7 +51,8 @@ The backend is a FastAPI application that serves as the central control and orch
 *   **Sandbox Observability (`/sandboxes`):**
     *   Snapshot retrieval, real-time process listing, security state, and SSE live telemetry.
 *   **Deployment Orchestration (`/deployments`):**
-    *   State machine and asynchronous background task deployment executor.
+    *   16-state OCC state machine, pre-deployment gatekeeper, and SSE event streaming.
+    *   Dual execution dispatching: distributed Celery workers with automated fallback to asynchronous background tasks.
 
 ---
 

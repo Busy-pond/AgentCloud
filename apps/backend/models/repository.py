@@ -15,11 +15,12 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 try:
-    from db.base import Base
-except ImportError:
     from apps.backend.db.base import Base
+except ImportError:
+    from db.base import Base
 
 if TYPE_CHECKING:
+    from .deployment import Deployment
     from .github_connection import GitHubConnection
     from .project import Project
 
@@ -121,4 +122,9 @@ class Repository(Base):
     github_connection: Mapped["GitHubConnection"] = relationship(
         "GitHubConnection",
         back_populates="repositories",
+    )
+    deployments: Mapped[list["Deployment"]] = relationship(
+        "Deployment",
+        back_populates="repository_rel",
+        cascade="all, delete-orphan",
     )
