@@ -1,0 +1,404 @@
+"""
+remediation_agent.py
+--------------------
+The AI Remediation Agent — Phase 3 of the AgentCloud pipeline.
+
+Migrated to google-genai (new SDK) from deprecated google-generativeai.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from typing import Any
+
+from .llm_providers import get_provider
+from .sandbox_tools import SandboxTools, SandboxToolError
+from .prompts import SYSTEM_PROMPT, build_user_prompt
+from .models import (
+    RemediationResult,
+    RemediationStatus,
+    ToolCallLog,
+    UserActionRequest,
+)
+
+logger = logging.getLogger("agentcloud.agent.remediation")
+
+# Maximum total tool calls per attempt to prevent runaway loops
+MAX_TOOL_CALLS_PER_ATTEMPT = 40
+# Circuit breaker: max remediation attempts
+MAX_ATTEMPTS = 3
+
+
+class RemediationAgent:
+    """
+    AI Remediation Agent using Google Gemini with native function calling.
+
+    Operates through a strict tool interface — all mutations happen inside
+    the sandboxed Docker container via SandboxTools.
+    Uses the new google-genai SDK (not deprecated google-generativeai).
+    """
+
+    def __init__(self, sandbox_id: str):
+        self.sandbox_id = sandbox_id
+        self.tools = SandboxTools(sandbox_id)
+        self._tool_call_log: list[ToolCallLog] = []
+        self._call_sequence = 0
+        self._provider = get_provider()
+
+        if self._provider is None:
+            logger.warning("No LLM provider configured — agent will run in dry-run mode.")
+        else:
+            logger.info("Agent configured with %s", self._provider.__class__.__name__)
+
+    # ------------------------------------------------------------------
+    # Public entry point
+    # ------------------------------------------------------------------
+
+    def run(
+        self,
+        issues: list[dict[str, Any]],
+        analysis: dict[str, Any],
+        attempt: int = 1,
+    ) -> RemediationResult:
+        """
+        Run the remediation agent for one attempt.
+
+        Parameters
+        ----------
+        issues      List of ReadinessIssue dicts (all issues from Phase 2).
+        analysis    Full DeploymentReadinessAnalysis.model_dump() output.
+        attempt     Current attempt number (1–3).
+        """
+        # 1. Separate agent-resolvable from user-blocked issues
+        agent_issues = [i for i in issues if i.get("resolution", {}).get("agent_allowed", False)]
+        blocked_issues = [i for i in issues if not i.get("resolution", {}).get("agent_allowed", False)]
+
+        # Compile UserActionRequests for blocked issues
+        user_actions = [
+            UserActionRequest(
+                issue_id=i["id"],
+                message=i["message"],
+                actions=i.get("resolution", {}).get("actions", []),
+                description=i.get("resolution", {}).get("description"),
+            )
+            for i in blocked_issues
+        ]
+
+        if not agent_issues:
+            # Nothing for the agent to do — only user-blocked issues
+            return RemediationResult(
+                sandbox_id=self.sandbox_id,
+                status=RemediationStatus.BLOCKED_BY_USER,
+                attempt=attempt,
+                issues_skipped=[i["id"] for i in blocked_issues],
+                user_actions=user_actions,
+                tool_calls=[],
+            )
+
+        logger.info(
+            "[Attempt %d] Starting remediation for %d agent-resolvable issues, %d user-blocked.",
+            attempt, len(agent_issues), len(blocked_issues)
+        )
+
+        # 2. Run the agent loop (LLM or dry-run)
+        if self._provider is not None:
+            post_analysis, resolved_ids, files_changed, diff = self._run_llm_loop(
+                agent_issues, analysis
+            )
+        else:
+            # Dry-run mode: simulate what the agent would do
+            post_analysis, resolved_ids, files_changed, diff = self._dry_run(
+                agent_issues, analysis
+            )
+
+        # 3. Determine final status
+        remaining_blocking = 0
+        if post_analysis:
+            remaining_blocking = post_analysis.get("readiness", {}).get("blocking_count", 0)
+
+        status = (
+            RemediationStatus.COMPLETED
+            if remaining_blocking == 0
+            else RemediationStatus.RUNNING  # More work needed
+        )
+
+        if user_actions and status == RemediationStatus.COMPLETED:
+            status = RemediationStatus.BLOCKED_BY_USER
+
+        return RemediationResult(
+            sandbox_id=self.sandbox_id,
+            status=status,
+            attempt=attempt,
+            issues_resolved=resolved_ids,
+            issues_skipped=[i["id"] for i in blocked_issues],
+            user_actions=user_actions,
+            tool_calls=self._tool_call_log,
+            files_changed=files_changed,
+            git_diff=diff,
+            post_analysis=post_analysis,
+        )
+
+    # ------------------------------------------------------------------
+    # LLM function-calling loop
+    # ------------------------------------------------------------------
+
+    def _run_llm_loop(
+        self,
+        agent_issues: list[dict[str, Any]],
+        analysis: dict[str, Any],
+    ) -> tuple[dict | None, list[str], list[str], str]:
+        """
+        Execute the LLM function-calling loop via the ProviderAdapter.
+        """
+        user_prompt = build_user_prompt(agent_issues, analysis)
+        files_changed: list[str] = []
+        tool_call_count = 0
+        post_analysis: dict | None = None
+
+        function_calls = self._provider.send_message(user_prompt, system_prompt=SYSTEM_PROMPT)
+
+        while tool_call_count < MAX_TOOL_CALLS_PER_ATTEMPT:
+            if not function_calls:
+                break
+
+            tool_results = []
+            for fc in function_calls:
+                tool_call_count += 1
+                self._call_sequence += 1
+                name = fc.name
+                args = fc.args
+
+                result, success = self._dispatch_tool(name, args)
+
+                # Track file changes
+                if name in ("write_file", "modify_file") and success:
+                    path = args.get("path", "")
+                    if path and path not in files_changed:
+                        files_changed.append(path)
+                elif name == "delete_file" and success:
+                    path = args.get("path", "")
+                    if path and path not in files_changed:
+                        files_changed.append(f"[DELETED] {path}")
+
+                if name == "run_analyzer" and success:
+                    try:
+                        post_analysis = json.loads(result) if isinstance(result, str) else result
+                    except Exception:
+                        pass
+
+                tool_results.append({
+                    "id": fc.id,
+                    "name": name,
+                    "result": str(result) if not isinstance(result, str) else result
+                })
+
+            function_calls = self._provider.send_tool_results(tool_results)
+
+        diff = self._get_final_diff()
+        resolved_ids = [i["id"] for i in agent_issues]
+        return post_analysis, resolved_ids, files_changed, diff
+
+    # ------------------------------------------------------------------
+    # Dry-run fallback (no API key)
+    # ------------------------------------------------------------------
+
+    def _dry_run(
+        self,
+        agent_issues: list[dict[str, Any]],
+        analysis: dict[str, Any],
+    ) -> tuple[dict | None, list[str], list[str], str]:
+        """
+        Simulate what the agent would do without calling the LLM.
+        This is used for testing / when no API key is configured.
+        Records simulated tool calls in the log.
+        """
+        logger.info("[DRY-RUN] Simulating remediation for issues: %s",
+                    [i["id"] for i in agent_issues])
+
+        self._call_sequence += 1
+        self._tool_call_log.append(ToolCallLog(
+            sequence=self._call_sequence,
+            tool_name="list_files",
+            arguments={"path": "."},
+            result_summary="[DRY-RUN] Would list workspace files",
+            success=True,
+        ))
+
+        for issue in agent_issues:
+            issue_id = issue["id"]
+            target_path = issue.get("resolution", {}).get("target_path") or "Dockerfile"
+            self._call_sequence += 1
+            self._tool_call_log.append(ToolCallLog(
+                sequence=self._call_sequence,
+                tool_name="write_file",
+                arguments={"path": target_path, "content": f"# Auto-generated for {issue_id}"},
+                result_summary=f"[DRY-RUN] Would write {target_path}",
+                success=True,
+            ))
+
+        self._call_sequence += 1
+        self._tool_call_log.append(ToolCallLog(
+            sequence=self._call_sequence,
+            tool_name="run_analyzer",
+            arguments={},
+            result_summary="[DRY-RUN] Would re-run analyzer",
+            success=True,
+        ))
+
+        resolved_ids = [i["id"] for i in agent_issues]
+        files_changed = [issue.get("resolution", {}).get("target_path") or "Dockerfile" for issue in agent_issues]
+        return None, resolved_ids, files_changed, ""
+
+    # ------------------------------------------------------------------
+    # Tool dispatcher
+    # ------------------------------------------------------------------
+
+    def _dispatch_tool(self, name: str, args: dict[str, Any]) -> tuple[Any, bool]:
+        """Execute a named tool with arguments. Returns (result, success)."""
+        try:
+            if name == "list_files":
+                result = self.tools.list_files(args.get("path", "."))
+                summary = f"Listed {len(result)} entries"
+            elif name == "read_file":
+                result = self.tools.read_file(args["path"], args.get("max_lines", 500))
+                summary = f"Read {len(result.splitlines())} lines from {args['path']}"
+            elif name == "search_files":
+                result = self.tools.search_files(args["pattern"], args.get("file_pattern", "*"))
+                summary = f"Found {len(result)} matches"
+                result = json.dumps(result)
+            elif name == "write_file":
+                result = self.tools.write_file(args["path"], args["content"])
+                summary = f"Wrote {args['path']}"
+                result = str(result)
+            elif name == "modify_file":
+                result = self.tools.modify_file(args["path"], args["target"], args["replacement"])
+                summary = f"Modified {args['path']}"
+                result = str(result)
+            elif name == "delete_file":
+                result = self.tools.delete_file(args["path"])
+                summary = f"Deleted {args['path']}"
+                result = str(result)
+            elif name == "run_command":
+                result = self.tools.run_command(args["command"], args.get("timeout", 60))
+                summary = f"Command exit={result['returncode']}"
+                result = json.dumps(result)
+            elif name == "git_diff":
+                result = self.tools.git_diff()
+                summary = f"Diff: {len(result.splitlines())} lines"
+            elif name == "run_analyzer":
+                result = self.tools.run_analyzer()
+                summary = f"Analyzer: ready={result.get('readiness', {}).get('deployment_ready', '?')}"
+                result = json.dumps(result)
+            else:
+                result = f"Unknown tool: {name}"
+                summary = "Unknown tool"
+
+            self._tool_call_log.append(ToolCallLog(
+                sequence=self._call_sequence,
+                tool_name=name,
+                arguments=args,
+                result_summary=summary,
+                success=True,
+            ))
+            return result, True
+
+        except (SandboxToolError, Exception) as e:
+            error_msg = str(e)
+            logger.error("Tool '%s' failed: %s", name, error_msg)
+            self._tool_call_log.append(ToolCallLog(
+                sequence=self._call_sequence,
+                tool_name=name,
+                arguments=args,
+                result_summary=f"ERROR: {error_msg}",
+                success=False,
+            ))
+            return f"Tool error: {error_msg}", False
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+
+    def _extract_post_analysis(self) -> dict | None:
+        """Find the last run_analyzer result in the tool log."""
+        for call in reversed(self._tool_call_log):
+            if call.tool_name == "run_analyzer" and call.success:
+                # Result is in the summary — for the real result we'd need to store it
+                # In the LLM loop we handle this via the actual return value
+                return None  # Will be populated during the loop
+        return None
+
+    def _get_final_diff(self) -> str:
+        """Get the final git diff from the sandbox."""
+        try:
+            return self.tools.git_diff()
+        except Exception as e:
+            logger.warning("Could not get final diff: %s", e)
+            return ""
+
+
+# ---------------------------------------------------------------------------
+# Orchestrator: handles the full circuit-breaker retry loop
+# ---------------------------------------------------------------------------
+
+class RemediationOrchestrator:
+    """
+    Wraps RemediationAgent with the circuit-breaker retry loop.
+
+    Attempts remediation up to MAX_ATTEMPTS times. If post-analysis still
+    shows blocking issues after MAX_ATTEMPTS, the deployment is marked FAILED.
+    """
+
+    def __init__(self, sandbox_id: str):
+        self.sandbox_id = sandbox_id
+        self.max_attempts = MAX_ATTEMPTS
+
+    def remediate(
+        self,
+        issues: list[dict[str, Any]],
+        analysis: dict[str, Any],
+    ) -> RemediationResult:
+        """
+        Run the full remediation loop with circuit-breaker protection.
+
+        Parameters
+        ----------
+        issues      All issues from Phase 2 readiness report.
+        analysis    Full DeploymentReadinessAnalysis.model_dump() output.
+        """
+        result = None
+
+        for attempt in range(1, self.max_attempts + 1):
+            logger.info("Remediation attempt %d/%d for sandbox %s",
+                        attempt, self.max_attempts, self.sandbox_id)
+
+            agent = RemediationAgent(self.sandbox_id)
+            result = agent.run(issues, analysis, attempt=attempt)
+
+            if result.status in (
+                RemediationStatus.COMPLETED,
+                RemediationStatus.BLOCKED_BY_USER,
+            ):
+                logger.info(
+                    "Remediation completed on attempt %d with status: %s",
+                    attempt, result.status
+                )
+                return result
+
+            if result.post_analysis:
+                # Refresh issues list from post-analysis for next attempt
+                remaining = result.post_analysis.get("readiness", {}).get("issues", [])
+                if not remaining:
+                    result.status = RemediationStatus.COMPLETED
+                    return result
+                issues = remaining
+
+        # All attempts exhausted
+        if result is not None:
+            result.status = RemediationStatus.FAILED
+            result.error = (
+                f"Remediation failed after {self.max_attempts} attempts. "
+                f"Remaining blocking issues: {result.post_analysis.get('readiness', {}).get('blocking_count', '?') if result.post_analysis else 'unknown'}"
+            )
+        return result
