@@ -13,13 +13,7 @@ import logging
 import os
 from typing import Any
 
-try:
-    from google import genai
-    from google.genai import types as genai_types
-    GENAI_AVAILABLE = True
-except ImportError:
-    GENAI_AVAILABLE = False
-
+from .llm_providers import get_provider
 from .sandbox_tools import SandboxTools, SandboxToolError
 from .prompts import SYSTEM_PROMPT, build_user_prompt
 from .models import (
@@ -148,18 +142,10 @@ class RemediationAgent:
         self.tools = tools or SandboxTools(sandbox_id)
         self._tool_call_log: list[ToolCallLog] = []
         self._call_sequence = 0
-        self._client = None
-        self._tools = None
-        self._model_name = "gemini-2.5-flash"
+        self._provider = get_provider()
 
-        if GENAI_AVAILABLE:
-            api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-            if api_key:
-                self._client = genai.Client(api_key=api_key)
-                self._tools = _build_tools()
-                logger.info("Gemini client initialized with model: %s", self._model_name)
-            else:
-                logger.warning("No GEMINI_API_KEY set — agent will run in dry-run mode.")
+        if self._provider is None:
+            logger.warning("No LLM provider configured — agent will run in dry-run mode.")
         else:
             logger.warning("google-genai not installed — agent will run in dry-run mode.")
 
@@ -219,7 +205,7 @@ class RemediationAgent:
         )
 
         # 2. Run the agent loop (LLM or dry-run)
-        if self._client is not None:
+        if self._provider is not None:
             post_analysis, resolved_ids, files_changed, diff = self._run_llm_loop(
                 agent_issues, analysis
             )
@@ -266,48 +252,30 @@ class RemediationAgent:
         analysis: dict[str, Any],
     ) -> tuple[dict | None, list[str], list[str], str]:
         """
-        Execute the Gemini function-calling loop (new google-genai SDK).
+        Execute the LLM function-calling loop via the ProviderAdapter.
         """
         user_prompt = build_user_prompt(agent_issues, analysis)
         files_changed: list[str] = []
         tool_call_count = 0
         post_analysis: dict | None = None
 
-        # New SDK: create a chat session
-        chat = self._client.chats.create(
-            model=self._model_name,
-            config=genai_types.GenerateContentConfig(
-                system_instruction=SYSTEM_PROMPT,
-                tools=self._tools,
-            ),
-        )
-
-        response = chat.send_message(user_prompt)
+        function_calls = self._provider.send_message(user_prompt, system_prompt=SYSTEM_PROMPT)
 
         while tool_call_count < MAX_TOOL_CALLS_PER_ATTEMPT:
-            # New SDK: function calls are in response.function_calls
-            function_calls = response.function_calls
-
             if not function_calls:
-                # Model returned a text response — we're done
                 break
 
-            # Execute each tool call and collect results
             tool_results = []
             for fc in function_calls:
                 tool_call_count += 1
                 self._call_sequence += 1
                 name = fc.name
-                args = dict(fc.args) if fc.args else {}
+                args = fc.args
 
                 result, success = self._dispatch_tool(name, args)
 
                 # Track file changes
-                if name == "write_file" and success:
-                    path = args.get("path", "")
-                    if path and path not in files_changed:
-                        files_changed.append(path)
-                elif name == "modify_file" and success:
+                if name in ("write_file", "modify_file") and success:
                     path = args.get("path", "")
                     if path and path not in files_changed:
                         files_changed.append(path)
@@ -316,23 +284,19 @@ class RemediationAgent:
                     if path and path not in files_changed:
                         files_changed.append(f"[DELETED] {path}")
 
-                # Capture post-analysis if it was the analyzer tool
                 if name == "run_analyzer" and success:
                     try:
                         post_analysis = json.loads(result) if isinstance(result, str) else result
                     except Exception:
                         pass
 
-                # New SDK: use genai_types.Part.from_function_response
-                tool_results.append(
-                    genai_types.Part.from_function_response(
-                        name=name,
-                        response={"result": str(result) if not isinstance(result, str) else result},
-                    )
-                )
+                tool_results.append({
+                    "id": fc.id,
+                    "name": name,
+                    "result": str(result) if not isinstance(result, str) else result
+                })
 
-            # Send tool results back to the model
-            response = chat.send_message(tool_results)
+            function_calls = self._provider.send_tool_results(tool_results)
 
         diff = self._get_final_diff()
         resolved_ids = [i["id"] for i in agent_issues]
@@ -366,7 +330,7 @@ class RemediationAgent:
 
         for issue in agent_issues:
             issue_id = issue["id"]
-            target_path = issue.get("resolution", {}).get("target_path", "Dockerfile")
+            target_path = issue.get("resolution", {}).get("target_path") or "Dockerfile"
             self._call_sequence += 1
             self._tool_call_log.append(ToolCallLog(
                 sequence=self._call_sequence,
@@ -386,7 +350,8 @@ class RemediationAgent:
         ))
 
         resolved_ids = [i["id"] for i in agent_issues]
-        return None, resolved_ids, [i.get("resolution", {}).get("target_path", "") for i in agent_issues], ""
+        files_changed = [issue.get("resolution", {}).get("target_path") or "Dockerfile" for issue in agent_issues]
+        return None, resolved_ids, files_changed, ""
 
     # ------------------------------------------------------------------
     # Tool dispatcher

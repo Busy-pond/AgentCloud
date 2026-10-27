@@ -2,6 +2,9 @@
 
 import sys
 from pathlib import Path
+import subprocess
+import socket
+import time
 import streamlit as st
 
 # Ensure frontend root is on sys.path
@@ -27,7 +30,49 @@ from pages_modules.execution_logs import render_execution_logs_page
 from pages_modules.architecture import render_architecture_page
 
 
+@st.cache_resource
+def start_services():
+    """Auto-start the FastAPI backend and Docker Tester if they're not already running."""
+    services_to_start = []
+    
+    log_dir = Path(__file__).resolve().parents[2] / "logs"
+    log_dir.mkdir(exist_ok=True)
+    
+    backend_log = open(log_dir / "backend.log", "w")
+    backend_dir = Path(__file__).resolve().parents[2] / "apps" / "backend"
+    services_to_start.append(
+        subprocess.Popen(
+            [sys.executable, "-m", "uvicorn", "main:app", "--port", "8000"],
+            cwd=str(backend_dir),
+            stdout=backend_log,
+            stderr=subprocess.STDOUT
+        )
+    )
+            
+    # 2. Check if docker-tester port 9999 is free
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        if s.connect_ex(('localhost', 9999)) != 0:
+            tester_log = open(log_dir / "docker_tester.log", "w")
+            tester_dir = Path(__file__).resolve().parents[2] / "services" / "docker-tester" / "src"
+            services_to_start.append(
+                subprocess.Popen(
+                    [sys.executable, "-m", "uvicorn", "api:app", "--port", "9999"],
+                    cwd=str(tester_dir),
+                    stdout=tester_log,
+                    stderr=subprocess.STDOUT
+                )
+            )
+            
+    if services_to_start:
+        # Give them a second to boot up
+        time.sleep(2)
+        
+    return services_to_start
+
 def main():
+    # 0. Start backend and tester automatically
+    start_services()
+
     # 1. Page Configuration
     st.set_page_config(
         page_title="AgentCloud Telemetry & Control Plane",
@@ -70,13 +115,20 @@ def main():
 
     # 4. Render Sidebar Navigation & System Status
     github_connected = bool(st.session_state.get("github_connected", False))
-    render_sidebar(backend_online=backend_online, sandbox_active=True, github_connected=github_connected)
+    render_sidebar(backend_online=backend_online, sandbox_active=sandbox_active, github_connected=github_connected)
 
     # 5. Render Top Header
     render_header(backend_online=backend_online)
 
     # 6. Page Routing
     current_page = st.session_state.get("current_page", "overview")
+
+    # Guardrails
+    has_repo = bool(st.session_state.get("current_repository"))
+    if current_page not in ["overview", "github_auth", "repository"] and not has_repo:
+        st.warning("🔒 Please select a repository first to access the operational pipeline.")
+        current_page = "overview"
+        st.session_state.current_page = "overview"
 
     if current_page == "overview":
         render_overview_page(client, backend_online)

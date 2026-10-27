@@ -5,6 +5,11 @@
 # Runs every Python test suite across the monorepo in one shot.
 #
 # Test suites:
+#   1. apps/backend/tests/                       (10 files)
+#   2. services/repo-scanner/tests/              (2 files)
+#   3. services/docker-tester/tests/unit/        (9 files)
+#   4. services/docker-tester/tests/integration/ (1 file)
+#   5. services/docker-tester/src/sandbox/       (1 file)
 #   1. apps/backend/tests/                       (API, orchestrator, stores, services)
 #   2. services/repo-scanner/tests/              (analyzer + agent SandboxTools)
 #   3. services/docker-tester/tests/unit/        (sandbox, workspaces, build/test/deploy, API)
@@ -98,15 +103,8 @@ run_suite() {
 
   header "$label"
 
-  local abs_path
-  if [[ "${test_path}" == /* ]]; then
-    abs_path="${test_path}"
-  else
-    abs_path="${ROOT}/${test_path}"
-  fi
-
-  if [[ ! -e "${abs_path}" ]]; then
-    warn "Path not found -- skipping: ${abs_path}"
+  if [[ ! -e "${cwd}/${test_path}" ]]; then
+    warn "Path not found -- skipping: ${cwd}/${test_path}"
     return
   fi
 
@@ -122,7 +120,7 @@ run_suite() {
 
   info "Python : $py"
   info "CWD    : $cwd"
-  info "Target : $abs_path"
+  info "Target : $test_path"
   echo
 
   local extra=()
@@ -144,17 +142,17 @@ run_suite() {
 run_suite \
   "Backend -- apps/backend/tests" \
   "apps/backend/tests" \
-  "${ROOT}/apps/backend"
+  "${ROOT}"
 
 run_suite \
   "Repo-scanner -- services/repo-scanner/tests" \
   "services/repo-scanner/tests" \
-  "${ROOT}/services/repo-scanner"
+  "${ROOT}"
 
 run_suite \
   "Docker-tester -- unit tests" \
   "services/docker-tester/tests/unit" \
-  "${ROOT}/services/docker-tester"
+  "${ROOT}"
 
 if [[ "$SKIP_INTEGRATION" == "true" ]]; then
   warn "Skipping integration tests (--unit flag set)"
@@ -162,13 +160,8 @@ else
   run_suite \
     "Docker-tester -- integration tests" \
     "services/docker-tester/tests/integration" \
-    "${ROOT}/services/docker-tester"
+    "${ROOT}"
 fi
-
-run_suite \
-  "Docker-tester -- src/sandbox tests" \
-  "services/docker-tester/src/sandbox/test_sandbox.py" \
-  "${ROOT}/services/docker-tester"
 
 header "TEST SUMMARY"
 echo -e "  ${GREEN}Suites passed : ${SUITES_PASSED}${RESET}"

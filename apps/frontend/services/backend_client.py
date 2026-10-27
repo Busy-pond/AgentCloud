@@ -111,7 +111,7 @@ class BackendClient:
                 return demo
             except BackendError:
                 pass
-        return get_demo_github_auth()
+        return {}
 
     def repository(self, session_id: str | None = None) -> dict[str, Any]:
         """Header card data for the first authorized repository, or demo data."""
@@ -127,7 +127,7 @@ class BackendClient:
                     return demo
             except BackendError:
                 pass
-        return get_demo_repository()
+        return {}
 
     # ------------------------------------------------------------------
     # Deployments
@@ -185,7 +185,7 @@ class BackendClient:
                 }
             except BackendError:
                 pass
-        return get_demo_sandbox()
+        return {}
 
     def execution(self, deployment_id: str | None = None) -> dict[str, Any]:
         """Remediation status for a deployment, or demo data."""
@@ -198,11 +198,11 @@ class BackendClient:
                 return demo
             except BackendError:
                 pass
-        return get_demo_agent_execution()
+        return {}
 
     def tests(self) -> dict[str, Any]:
         """Fetch test execution results."""
-        return get_demo_testing()
+        return {}
 
     def git_status(self, deployment_id: str | None = None) -> dict[str, Any]:
         """Diff statistics of the agent's changes, or demo data."""
@@ -216,11 +216,11 @@ class BackendClient:
                 return demo
             except BackendError:
                 pass
-        return get_demo_git_ops()
+        return {}
 
     def metrics(self) -> dict[str, Any]:
         """Fetch aggregated KPI metrics."""
-        return get_demo_kpis()
+        return {}
 
     def logs(self, deployment_id: str | None = None) -> list[dict[str, Any]]:
         """Structured sandbox logs for a deployment, or demo logs."""
@@ -239,7 +239,7 @@ class BackendClient:
                     ]
             except BackendError:
                 pass
-        return get_demo_logs()
+        return []
 
     def start_execution(self, session_id: str | None = None, repository_id: int | None = None) -> dict[str, Any]:
         """Start a deployment for a repository (kept for older pages)."""
@@ -248,4 +248,4 @@ class BackendClient:
                 return self.create_deployment(repository_id)
             except BackendError:
                 pass
-        return {"id": "dep-demo-994827", "status": "QUEUED", "message": "Demo workflow started"}
+        return {"status": "FAILED", "message": "Backend unhandled exception"}

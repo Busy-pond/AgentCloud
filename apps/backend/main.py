@@ -36,6 +36,17 @@ from session_auth import bearer_token, get_current_session
 from stores import SessionRecord
 from deployment_routes import router as deployment_router
 from sandbox_routes import router as sandbox_router
+try:
+    from apps.backend.routers.auth_routes import router as auth_router
+    from apps.backend.routers.project_routes import router as project_router
+    from apps.backend.routers.repository_routes import router as repository_router
+    from apps.backend.routers.user_routes import router as user_router
+except ImportError:
+    from routers.auth_routes import router as auth_router
+    from routers.project_routes import router as project_router
+    from routers.repository_routes import router as repository_router
+    from routers.user_routes import router as user_router
+
 from remediation_routes import router as remediation_router
 
 configure_logging(settings.LOG_LEVEL)
@@ -46,6 +57,10 @@ STATE_COOKIE = "agentcloud_oauth_state"
 app = FastAPI(title="AgentCloud Backend")
 app.include_router(deployment_router)
 app.include_router(sandbox_router)
+app.include_router(auth_router)
+app.include_router(user_router)
+app.include_router(project_router)
+app.include_router(repository_router)
 app.include_router(remediation_router)
 
 

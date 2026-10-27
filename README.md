@@ -1,117 +1,295 @@
 # AgentCloud
 
-AgentCloud deploys GitHub repositories. A user connects GitHub and picks a repository. AgentCloud
-then clones it into an isolated sandbox, analyzes it, and has an AI agent fix deployment blockers
-(after the user approves the diff). It builds and smoke-tests an image and runs the app at
-`https://<slug>.<APPS_DOMAIN>`.
+AgentCloud is a platform designed to automatically analyze repositories for deployment readiness and provide AI-driven automated remediation for issues found. It clones repositories in an isolated Docker sandbox, runs a deep inspection engine to discover missing configurations, and leverages an AI agent to fix those issues directly within the sandbox.
 
-```
-Browser ──HTTPS──▶ Traefik (Let's Encrypt)
-                     ├── PLATFORM_DOMAIN/      → frontend (Streamlit)
-                     ├── PLATFORM_DOMAIN/api   → backend (FastAPI, no Docker access)
-                     └── *.APPS_DOMAIN         → user app containers (network: agentcloud-apps)
-backend ──Celery/Redis──▶ worker (pipeline steps, no Docker access)
-backend/worker ──HTTP + service token──▶ docker-tester ◀── only service with /var/run/docker.sock
-Postgres: sessions, deployments, deployment_events, remediation_jobs, app_secrets (encrypted)
-```
+## Architecture Overview
 
-## Pipeline
-
-```
-REPOSITORIES_UPLOADED → CLONING → SCANNING → CONFIGURATION_READY
-  → (blocking issues the agent may fix) REMEDIATING → AWAITING_APPROVAL → (approve) CONFIGURATION_READY
-  → (missing secrets) AWAITING_SECRETS → (submit) CONFIGURATION_READY
-  → BUILDING → TESTING → PASSED | FAILED
-  → DEPLOYING → RUNNING ⇄ STOPPED
-any non-terminal → ERROR          RUNNING/STOPPED/FAILED/ERROR → redeploy
+```mermaid
+graph TD
+    A[AgentCloud Backend API] -->|Manages| B(Docker Sandbox Manager)
+    B -->|Provisions| C[Isolated Docker Sandbox]
+    C -->|1. Clones Repo| D[Target Repository]
+    C -->|2. Runs Analyzer| E[Deep Inspection Engine]
+    E -->|Outputs Issues| A
+    A -->|Triggers Remediation| F[AI Remediation Agent]
+    F -->|Executes Sandbox Tools| C
+    F -->|Generates Fixes| D
 ```
 
-Every transition writes a `deployment_events` row and publishes to Redis channel
-`deployment_updates:{id}`. The workspace sandbox is destroyed when the pipeline reaches
-RUNNING, FAILED or ERROR.
+## System Components
 
-| Component | Path | Role |
-|---|---|---|
-| Backend API | `apps/backend` | GitHub App auth, sessions, deployments, approval/secrets, proxies observability |
-| Worker | `apps/backend/tasks.py` | Runs `DeploymentOrchestrator` and the remediation agent; reconciles apps with the DB |
-| docker-tester | `services/docker-tester` | Workspaces (clone/analyze/exec/files/diff), image builds, smoke tests, app containers, Traefik route feed |
-| Analyzer | `services/repo-scanner/analyzer` | Deployment readiness analysis (runs inside the sandbox image) |
-| Agent | `services/repo-scanner/agent` | Gemini remediation agent; its tools call docker-tester over HTTP |
-| Frontend | `apps/frontend` | Connect GitHub, pick a repository, deploy, review diffs, enter secrets, manage apps |
+| Component | Path | Description |
+| ----------- | ------ | ------------- |
+| **Backend API** | `apps/backend/` | FastAPI backend orchestrating sandboxes, GitHub apps, repository analysis, database/auth, and AI remediation pipelines. |
+| **Web App (Next.js)** | `apps/web/` | Modern Next.js 15 dashboard for managing projects, repositories, deployment pipelines, and settings. |
+| **Streamlit Dashboard** | `apps/frontend/` | Interactive Streamlit analytics UI for live sandbox telemetry, metrics, log streaming, and manual test execution. |
+| **Database & Migrations** | `alembic/`, `apps/backend/models/`, `apps/backend/db/` | PostgreSQL async SQLAlchemy engine and Alembic migrations tracking users, projects, repositories, and GitHub connections. |
+| **Docker Tester** | `services/docker-tester/` | Ephemeral sandbox runtime manager enforcing resource limits, security policies, and lifecycle state machines (`SandboxManager`). |
+| **Repo Scanner Analyzer** | `services/repo-scanner/analyzer/` | Deep inspection engine analyzing tech stacks, databases, frameworks, environment files, and deployment readiness. |
+| **Repo Scanner Agent** | `services/repo-scanner/agent/` | AI remediation agent (Gemini / Groq LLM integration) executing sandbox tools to automatically repair deployment issues. |
+| **Sandbox Container** | `Dockerfile.sandbox` | Isolated container image bundling the analyzer engine and toolchain to clone and remediate code in isolation. |
 
-## Local development
+## Documentation Hub
 
-Requirements: Docker Engine with Compose v2 (Linux, or Docker Desktop), and a GitHub App
-(see [the runbook](infrastructure/deployment/README.md#4-register-the-github-app); for local use
-set its setup URL to `http://localhost:8000/github/setup`).
+Explore the guides, architecture specifications, API references, and subsystem READMEs across the repository:
+
+### 🏛️ Architecture & System Design
+
+- [Architecture Overview](docs/architecture/overview.md) — Multi-service architecture, isolation design, and data flow.
+- [System Architecture Diagram](docs/architecture/diagram.md) — End-to-end Mermaid diagram of the 4-phase execution lifecycle.
+- [Project Implementation Status](docs/IMPLEMENTATION_STATUS.md) — Comprehensive status of all components and roadmap features.
+- [Remediation Architecture & Plan](PHASE2_REMEDIATION_PLAN.md) — Remediation agent technical spec, tool definitions, and design.
+
+### 🔌 API & Integration Reference
+
+- [API Reference Guide](docs/api/README.md) — Complete endpoint reference for Authentication, Users, Projects, Repositories, Sandboxes, and AI Remediation.
+- [GitHub Integration & Team Rules](docs/github_rules.md) — Daily git workflow, branching guidelines, commit rules, and PR standards.
+
+### 🚀 Core Platform Features
+
+- [Deployment Orchestration & Integration Guide](docs/features/orchestration.md) — Member 4 background workflow engine connecting analyzer, sandbox, agent remediation, Docker tester, pre-deployment gates, and SSE streaming.
+- [Backend Pipeline & Remediation](docs/features/backend_pipeline.md) — Multi-stage analysis and AI remediation pipeline guide with testing commands.
+- [Sandbox Environment Guide](docs/features/sandbox.md) — Guide to building and executing isolated Docker sandboxes.
+- [Sandbox Dependency Provisioning Strategy](docs/sandbox_dependencies_strategy.md) — Architectural decision record on dynamic loading vs pre-baked containers.
+- [Automated Testing Guide](docs/features/testing.md) — Discovering and running the test suite via the centralized runner script.
+- [Product Verification Plan](docs/PRODUCT_VERIFICATION_PLAN.md) — Comprehensive quality assurance criteria, OCC verification, and subsystem test matrices.
+
+### 📦 Subsystem Documentation
+
+- [Backend Service (`apps/backend`)](apps/backend/README.md) — FastAPI control plane, database schema, Alembic migrations, and route handlers.
+- [Web Application (`apps/web`)](apps/web/README.md) — Next.js 15 web app, project dashboard, creation wizard, and settings.
+- [Frontend Analytics Console (`apps/frontend`)](apps/frontend/README.md) — Streamlit telemetry cockpit, auto-service starter, and live log viewer.
+- [Services Engine (`services`)](services/README.md) — Core backend engines overview.
+- [Docker Tester Engine (`services/docker-tester`)](services/docker-tester/README.md) — Sandbox lifecycle state machine, resource bounds, and cleanup manager.
+- [Repository Scanner (`services/repo-scanner`)](services/repo-scanner/README.md) — Deep inspection engine and AI remediation agent modules.
+
+---
+
+## GitHub Rules & Push Workflow
+
+To maintain code quality and prevent merge conflicts across the team, all contributors must strictly adhere to the following Git workflow.
+
+> [!IMPORTANT]
+>
+> - **Never commit or push directly to `main`.**
+> - **Always work on your dedicated personal or feature branch.**
+> - **Never merge your branch into `main` directly.** Pull Requests are reviewed and merged exclusively by repository maintainers (**Rinav / Rohan**).
+
+### Workflow Overview
+
+```mermaid
+graph LR
+    A[main] -->|git switch -c your-branch| B[Feature Branch]
+    B -->|git add & commit| C[Local Commits]
+    C -->|git push -u origin your-branch| D[Remote Branch]
+    D -->|Open PR on GitHub| E[Pull Request]
+    E -->|Reviewed & Approved| F[Merged into main]
+```
+
+### Daily Git Checklist & Commands
+
+#### 1. Start-of-Day: Sync with `main`
+
+Always pull the latest changes before starting work:
 
 ```bash
-make up            # = scripts/init-env.sh + build the sandbox image + docker compose up --build -d
-# or, without make:
-bash scripts/dev-up.sh
+# Switch to main and get latest updates
+git switch main
+git pull origin main
+
+# Switch to your existing feature branch (or create a new one)
+git switch <your-branch-name>
+# (To create a new branch: git switch -c <your-branch-name>)
+
+# Sync the latest main into your feature branch
+git merge origin/main
 ```
 
-`scripts/init-env.sh` creates `.env` from `.env.example` and generates the service token, the
-Traefik token, the Fernet key and the Postgres password. You then fill in `GITHUB_APP_ID`,
-`GITHUB_APP_NAME`, `GITHUB_APP_INSTALL_URL` and `GITHUB_PRIVATE_KEY` (or `GITHUB_PRIVATE_KEY_PATH`).
-Set `GEMINI_API_KEY` to enable the remediation agent.
+#### 2. Check Working State
 
-| URL | What |
-|---|---|
-| http://localhost:8501 | Frontend |
-| http://localhost:8000/docs | Backend API |
-| http://&lt;slug&gt;.localhost:8080 | Deployed apps |
-
-Flow: **Repository** → *Connect GitHub App* → *Refresh Repositories* → select → *Deploy* →
-**Deployments** shows the live timeline, the agent's diff (Approve/Reject), a secrets form, the
-build and test logs, and the app URL.
-
-Without Docker you can run the backend on the host for API work: `cd apps/backend &&
-PIPELINE_EXECUTOR=inline uvicorn main:app --reload` (SQLite is the default `DATABASE_URL`).
-
-### Tests
+Confirm your current branch and active edits:
 
 ```bash
-pip install -r requirements-dev.txt
-bash scripts/run_all_tests.sh --unit     # backend, repo-scanner, docker-tester unit suites
-bash scripts/run_all_tests.sh            # + Docker integration tests (needs the sandbox image)
+git status
+git branch
 ```
 
-The integration suite builds `tests/fixtures/sample-fastapi-app`, which must pass, and
-`tests/fixtures/sample-crashing-app`, which must fail with its logs. Both run through the real
-build → smoke test → deploy code.
+#### 3. Stage and Commit Changes
 
-### Rebuild the sandbox image after analyzer changes
-
-The analyzer is baked into `agentcloud-analyzer-sandbox`. After editing
-`services/repo-scanner/analyzer`, run `make sandbox-image` (or
-`docker build -f Dockerfile.sandbox -t agentcloud-analyzer-sandbox .`).
-
-## Deploying AgentCloud
-
-A single Linux VM with Docker Engine and Compose (for example 4 vCPU / 8 GB):
+Make concise, meaningful commit messages:
 
 ```bash
-make prod-up    # docker compose -f docker-compose.prod.yml up -d --build
+cd /workspace
+git clone https://github.com/<owner>/<repo>.git
 ```
 
-DNS, the production GitHub App, `.env`, backups, upgrades and rollbacks are covered step by
-step in **[infrastructure/deployment/README.md](infrastructure/deployment/README.md)**.
+### Step C: Run the Analyzer
 
-## Security model (summary)
+Run the analyzer against the cloned repository:
 
-- Only docker-tester holds the Docker socket. It only acts on sandboxes it created; arbitrary
-  container names are rejected. Every endpoint except `/healthz` needs `DOCKER_TESTER_TOKEN`.
-- GitHub tokens are minted per use from the installation and never queued or stored. Clones use
-  a one-shot `http.extraheader` passed through the exec environment, never the URL or `.git/config`.
-  Sandboxes are disconnected from every network after cloning.
-- The agent's `run_command` is argv-only, with a binary allowlist and a timeout. Searches use argv, not shell strings.
-- Sessions are bearer tokens (24 h) handed over through a single-use login code. In production,
-  GitHub "OAuth during installation" proves the user can access the installation, with a CSRF `state`.
-- Every deployment, remediation and sandbox route checks ownership. Deploy and remediate are rate
-  limited, and each user has a cap on concurrent pipelines and total deployments.
-- App secrets are Fernet-encrypted at rest and only injected into the app's container.
-- App containers run non-root (default `10001:10001`) with `no-new-privileges`, all capabilities
-  dropped, and CPU/memory/PID limits from `AppRuntimeConfig`.
+```bash
+python -m analyzer.repository_analyzer /workspace/<repo-name>
+```
 
-Contributing and the team Git workflow: [CONTRIBUTING.md](CONTRIBUTING.md).
+To export the analysis output to a JSON file:
+
+```bash
+python -m analyzer.repository_analyzer /workspace/<repo-name> > /workspace/analysis.json
+cat /workspace/analysis.json
+```
+
+---
+
+## 4. Programmatic Execution via `SandboxManager`
+
+You can execute commands inside an active sandbox container directly from Python code:
+
+```python
+from sandbox import SandboxManager
+from sandbox.config import SandboxConfig
+
+config = SandboxConfig(base_image="agentcloud-analyzer-sandbox")
+manager = SandboxManager(default_config=config)
+
+sandbox_id = manager.create_sandbox()
+
+try:
+    # Clone repository
+    manager.execute_in_sandbox(
+        sandbox_id,
+        command=["git", "clone", "https://github.com/a34656/Sentinel.git", "/workspace/Sentinel"]
+    )
+
+    # Run analysis
+    result = manager.execute_in_sandbox(
+        sandbox_id,
+        command=["python", "-m", "analyzer.repository_analyzer", "/workspace/Sentinel"]
+    )
+    print(result.stdout)
+
+    manager.destroy_sandbox(sandbox_id)
+```
+
+---
+
+# Recent Architecture Updates (Phases 1-3)
+
+We have significantly upgraded the backend architecture to support automated AI remediation.
+
+### Phase 1: Isolated Sandbox Cloning
+
+Repository cloning now occurs **entirely inside the sandbox container** to ensure host security.
+
+- Implemented in `apps/backend/sandbox_cloner.py`
+- Uses `agentcloud-analyzer-sandbox:latest` to run `git clone`.
+
+### Phase 2: Deployment Readiness Analyzer
+
+The analyzer has been upgraded to a **Deep Inspection Engine** that detects:
+
+- Application frameworks and entry points
+- Infrastructure definitions (Dockerfiles, compose, nginx)
+- Database configurations
+- Missing environment variables and secrets
+- Outputs deterministic `DeploymentReadinessAnalysis` payloads.
+
+### Phase 3: Sandboxed AI Remediation Agent
+
+Added a new AI Agent (`services/repo-scanner/agent/remediation_agent.py`) powered by Google Gemini.
+
+- Receives issues from Phase 2 (e.g., "Missing Dockerfile").
+- Uses highly restricted `SandboxTools` to execute commands inside the sandbox (e.g. `write_file`, `git_diff`).
+- Runs as a background background task in FastAPI (`apps/backend/remediation_routes.py`).
+
+## How to Test the Full Backend Pipeline
+
+1. **Start the API Server**:
+
+   ```powershell
+   cd C:\Users\KIIT0001\AgentCloud\apps\backend
+   uvicorn main:app --reload --port 8000
+   ```
+
+2. **Trigger the Remediation Pipeline** (Simulated issue):
+
+   ```powershell
+   Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test" -Method Post -ContentType "application/json" -Body '{
+       "sandbox_id": "analyzer-test",
+       "issues": [{"id": "DOCKERFILE_MISSING", "severity": "error", "deployment_blocking": true, "component": "backend", "message": "Missing Dockerfile", "resolution": {"type": "auto_generate", "agent_allowed": true, "target_path": "Dockerfile"}}],
+       "analysis": {"repository_name": "ui-navigator", "repository_type": "single_project", "application_type": "frontend", "confidence": 0.95, "components": [], "primary_component": "frontend", "environment": {"has_env_file": false, "has_env_example": false, "required_variables": [], "missing_secrets": []}, "readiness": {"deployment_ready": false, "status": "blocked", "blocking_count": 1, "warning_count": 0, "issues": []}}
+   }'
+   ```
+
+3. **Check the Status**:
+
+   ```powershell
+   Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test/status" -Method Get
+   ```
+
+4. **View the Result and Tool Actions**:
+
+   ```powershell
+   Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test/result" -Method Get
+   ```
+
+5. **View the Detailed Git Diff (Phase 4 UI)**:
+
+   ```powershell
+   Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test/changes" -Method Get
+   ```
+
+---
+
+## Inspecting the Sandbox Environment (Interactive)
+
+You can manually enter the running sandbox container to inspect the filesystem, run git commands, or verify the agent's work.
+
+```powershell
+# Shell into the running container (replace with your container ID)
+docker exec -it d087bf25e3fb407206dcc8d3efde4abbd7dc9a2a53a5b1ca88eff662587f8230 /bin/sh
+
+# Once inside the container, you can navigate and inspect repositories:
+git clone https://github.com/a34656/ui-navigator.git
+rm -rf repository && mv ui-navigator repository
+cd repository
+git status
+cat Dockerfile
+```
+
+---
+
+## Running the Automated Test Suite
+
+We have a centralized bash script that automatically discovers and runs all 20 test files across the 5 test suites in the monorepo. It automatically resolves the correct Python environment.
+
+**Usage (from Git Bash or WSL):**
+
+```bash
+# Run all test suites
+bash scripts/run_all_tests.sh
+
+# Skip integration tests (faster)
+bash scripts/run_all_tests.sh --unit
+
+# Enable verbose pytest output
+bash scripts/run_all_tests.sh --verbose
+
+# Stop immediately on the first test failure
+bash scripts/run_all_tests.sh --failfast
+```
+
+---
+
+## FAQ: Updating the Sandbox Image
+
+**Q: Will the changes I make in the repo analyzer (`services/repo-scanner/analyzer`) or the agent (`services/repo-scanner/agent`) automatically be included in the sandbox?**
+
+**A: Yes, but you must rebuild the Docker image!**
+Whenever you modify python files in `services/repo-scanner`, those changes are copied into the sandbox image *during the Docker build process*.
+
+Run this from the project root to bake your new code into the image:
+
+```powershell
+cd C:\Users\KIIT0001\AgentCloud
+docker build -f Dockerfile.sandbox -t agentcloud-analyzer-sandbox .
+```

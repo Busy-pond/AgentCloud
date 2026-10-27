@@ -8,22 +8,15 @@ Welcome to the **AgentCloud Services** subsystem. This directory houses the core
 
 AgentCloud's microservice architecture isolates heavy background computation, untrusted code execution, and static codebase analysis into dedicated, modular services:
 
-```
-                               ┌─────────────────────────────┐
-                               │   AgentCloud Apps / API     │
-                               │ (FastAPI & Streamlit Apps)  │
-                               └──────────────┬──────────────┘
-                                              │
-                       ┌──────────────────────┴──────────────────────┐
-                       ▼                                             ▼
-        ┌─────────────────────────────┐               ┌─────────────────────────────┐
-        │        repo-scanner         │               │        docker-tester        │
-        │ ─────────────────────────── │               │ ─────────────────────────── │
-        │ • Multi-Framework Detection │               │ • Ephemeral Sandboxes       │
-        │ • Dependency & Config Parse │               │ • Strict Resource Bounds    │
-        │ • Docker & Compose Scanner  │               │ • Timeout & Process Guard   │
-        │ • Isolated Temp Workspaces  │               │ • State Machine & Metrics   │
-        └─────────────────────────────┘               └─────────────────────────────┘
+```mermaid
+graph TD
+    A[AgentCloud Apps / API<br>FastAPI & Streamlit Apps] -->|Analyzes Code| B[repo-scanner Service]
+    A -->|Executes Code| C[docker-tester Service]
+    
+    B:::service
+    C:::service
+    
+    classDef service fill:#2a2a2a,stroke:#888,stroke-width:2px;
 ```
 
 ---
@@ -33,7 +26,8 @@ AgentCloud's microservice architecture isolates heavy background computation, un
 | Service | Directory | Status | Description |
 | :--- | :--- | :--- | :--- |
 | **Docker Tester (Sandbox Foundation)** | [`docker-tester/`](./docker-tester/) | **Active** | Production-ready execution sandbox foundation providing resource-constrained, secure containers with a strict lifecycle state machine, real-time metrics, execution timeouts, and guaranteed idempotent cleanup. |
-| **Repository Scanner** | [`repo-scanner/`](./repo-scanner/) | **Active** | Static codebase analyzer detecting frontend frameworks (React, Next.js, Vue, Angular, Svelte), backend frameworks (FastAPI, Flask, Django, Express, NestJS, Koa), package managers, Docker setups, and environment manifests. |
+| **Repository Scanner & Readiness Engine** | [`repo-scanner/`](./repo-scanner/) | **Active** | Static codebase analyzer and readiness inspection engine detecting frameworks (Python/Node/frontend), databases, environments, and missing deployment configs (`DeploymentReadinessAnalysis`). |
+| **AI Remediation Agent** | [`repo-scanner/agent/`](./repo-scanner/agent/) | **Active** | Multi-provider LLM agent (Gemini, Groq, OpenAI) equipped with sandbox execution tools (`read_file`, `write_file`, `run_command`, `git_diff`) to autonomously fix broken configurations inside the sandbox. |
 
 ---
 

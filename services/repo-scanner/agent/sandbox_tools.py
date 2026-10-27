@@ -45,6 +45,11 @@ MAX_COMMAND_TIMEOUT = 120
 class SandboxToolError(Exception):
     """Raised when a sandbox tool call fails."""
 
+@dataclass
+class MockCompletedProcess:
+    returncode: int
+    stdout: str
+    stderr: str
 
 class SandboxTools:
     """

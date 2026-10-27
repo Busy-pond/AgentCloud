@@ -7,7 +7,7 @@ Docker-shaped goes to the docker-tester service over HTTP with `DOCKER_TESTER_TO
 ## Modules
 
 | File | Purpose |
-|---|---|
+| --- | --- |
 | `main.py` | App wiring, health checks, GitHub connect flow, `/auth/*`, `/github/*` |
 | `deployment.py` | `DeploymentState` machine, in-memory `DeploymentStore`, resumable `DeploymentOrchestrator`, build-target selection |
 | `deployment_store_sql.py` | `PostgresDeploymentStore` (same interface; transition + event row in one transaction) |
@@ -27,6 +27,7 @@ Resources owned by another user return 404.
 **Health:** `GET /healthz` (liveness), `GET /readyz` (checks database, Redis and docker-tester).
 
 **Connect GitHub**
+
 - `GET /github/install`: sets a CSRF `state` cookie and redirects to the app installation page.
 - `GET /github/login`: OAuth sign-in for users who already installed the app.
 - `GET /github/setup`, `GET /github/callback`: GitHub redirects here. With OAuth configured, the
@@ -37,6 +38,7 @@ Resources owned by another user return 404.
 - `GET /github/repositories`, `GET /github/token`, `POST /github/analyze {repository_id}`
 
 **Deployments**
+
 - `POST /deployments {repository_id}` → 202. Enqueues `run_deployment_pipeline`.
 - `GET /deployments`, `GET /deployments/{id}`, `GET /deployments/{id}/events` (SSE)
 - `POST /deployments/{id}/approve` and `/reject`: the remediation approval gate.
@@ -63,5 +65,7 @@ alembic upgrade head              # Postgres; SQLite (default DATABASE_URL) is a
 uvicorn main:app --reload --port 8000
 celery -A worker.celery_app worker --beat --loglevel=INFO   # or PIPELINE_EXECUTOR=inline
 ```
+
+*(Or from within `apps/backend`: `uvicorn main:app --reload --port 8000`)*
 
 Tests: `python -m pytest tests` (in-memory SQLite, mocked GitHub and docker-tester).
