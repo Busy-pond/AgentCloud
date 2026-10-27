@@ -10,20 +10,36 @@ try:
 except ImportError:
     from apps.backend.config import settings
 
-engine = create_async_engine(
-    settings.DATABASE_URL,
-    echo=False,
-    future=True,
-)
 
-AsyncSessionLocal = async_sessionmaker(
-    bind=engine,
-    class_=AsyncSession,
-    expire_on_commit=False,
-)
+def _create_engine_and_sessionmaker():
+    url = settings.DATABASE_URL
+    if url.startswith("sqlite://") and not url.startswith("sqlite+"):
+        url = url.replace("sqlite://", "sqlite+aiosqlite://", 1)
+    eng = create_async_engine(
+        url,
+        echo=False,
+        future=True,
+    )
+    session_factory = async_sessionmaker(
+        bind=eng,
+        class_=AsyncSession,
+        expire_on_commit=False,
+    )
+    return eng, session_factory
+
+
+try:
+    engine, AsyncSessionLocal = _create_engine_and_sessionmaker()
+except Exception:
+    engine = None
+    AsyncSessionLocal = None
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
+    global engine, AsyncSessionLocal
+    if AsyncSessionLocal is None:
+        engine, AsyncSessionLocal = _create_engine_and_sessionmaker()
+
     async with AsyncSessionLocal() as session:
         try:
             yield session

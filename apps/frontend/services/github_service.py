@@ -7,6 +7,8 @@ from typing import Any, Optional
 import httpx
 import jwt
 
+from frontend_config import connect_github_url
+
 GITHUB_API_URL = "https://api.github.com"
 GITHUB_API_VERSION = "2022-11-28"
 
@@ -75,7 +77,7 @@ class GitHubAppService:
                     "slug": data.get("slug", "agentcloud-dev-a34656"),
                     "owner": data.get("owner", {}).get("login", "AgentCloud"),
                     "html_url": data.get("html_url", f"https://github.com/apps/{self.app_name}"),
-                    "install_url": f"https://github.com/apps/{self.app_name}/installations/new",
+                    "install_url": connect_github_url(),
                     "permissions": data.get("permissions", {}),
                     "events": data.get("events", []),
                     "created_at": data.get("created_at"),
@@ -88,7 +90,7 @@ class GitHubAppService:
                 "error": str(e),
                 "app_id": self.app_id,
                 "app_name": self.app_name,
-                "install_url": f"https://github.com/apps/{self.app_name}/installations/new",
+                "install_url": connect_github_url(),
                 "jwt_generated": False,
             }
 
@@ -96,7 +98,7 @@ class GitHubAppService:
             "authenticated": False,
             "app_id": self.app_id,
             "app_name": self.app_name,
-            "install_url": f"https://github.com/apps/{self.app_name}/installations/new",
+            "install_url": connect_github_url(),
             "jwt_generated": False,
         }
 

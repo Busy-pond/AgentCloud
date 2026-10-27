@@ -1,3 +1,4 @@
+from .deployment import Deployment, DeploymentEvent, RemediationAttempt
 from .github_connection import GitHubConnection
 from .project import Project
 from .repository import Repository
@@ -8,4 +9,7 @@ __all__ = [
     "GitHubConnection",
     "Project",
     "Repository",
+    "Deployment",
+    "RemediationAttempt",
+    "DeploymentEvent",
 ]

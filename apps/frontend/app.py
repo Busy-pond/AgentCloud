@@ -13,13 +13,14 @@ if str(frontend_dir) not in sys.path:
     sys.path.insert(0, str(frontend_dir))
 
 from utils.styles import inject_stitch_styles
-from services.backend_client import BackendClient
+from services.backend_client import BackendClient, BackendError
 from components.sidebar import render_sidebar
 from components.header import render_header
 
 from pages_modules.overview import render_overview_page
 from pages_modules.github_auth import render_github_auth_page
 from pages_modules.repository import render_repository_page
+from pages_modules.deployments import render_deployments_page
 from pages_modules.sandbox import render_sandbox_page
 from pages_modules.agent_execution import render_agent_execution_page
 from pages_modules.testing import render_testing_page
@@ -88,25 +89,29 @@ def main():
         st.session_state.backend_client = BackendClient()
 
     client: BackendClient = st.session_state.backend_client
+    client.token = st.session_state.get("session_id")
 
     # Check backend API health
     health_info = client.health()
     backend_online = health_info.get("online", False)
     st.session_state.backend_online = backend_online
 
-    # Check tester API health
-    sandbox_active = False
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        if s.connect_ex(('localhost', 9999)) == 0:
-            sandbox_active = True
-
-    # Handle incoming GitHub OAuth query parameters
+    # Handle the redirect back from GitHub: a single-use login code is exchanged for a
+    # bearer session token, which lives only in server-side session state.
     query_params = st.query_params
-    if query_params.get("github_connected") == "true" and query_params.get("session_id"):
-        st.session_state.github_connected = True
-        st.session_state.session_id = query_params.get("session_id")
+    if query_params.get("github_connected") == "true" and query_params.get("login_code"):
+        try:
+            session = client.exchange_login_code(query_params.get("login_code"))
+            st.session_state.github_connected = True
+            st.session_state.session_id = session["session_token"]
+            st.session_state.github_login = session.get("github_login")
+            st.toast("✅ GitHub Account Connected Successfully!", icon="🐙")
+        except BackendError as exc:
+            st.toast(f"GitHub connection failed: {exc}", icon="⚠️")
         st.query_params.clear()
-        st.toast("✅ GitHub Account Connected Successfully!", icon="🐙")
+    elif query_params.get("github_connected") == "false":
+        st.toast(f"GitHub connection failed ({query_params.get('reason', 'unknown')})", icon="⚠️")
+        st.query_params.clear()
 
     # 4. Render Sidebar Navigation & System Status
     github_connected = bool(st.session_state.get("github_connected", False))
@@ -131,6 +136,8 @@ def main():
         render_github_auth_page(client, backend_online)
     elif current_page == "repository":
         render_repository_page(client, backend_online)
+    elif current_page == "deployments":
+        render_deployments_page(client, backend_online)
     elif current_page == "sandbox":
         render_sandbox_page(client, backend_online)
     elif current_page == "agent_execution":

@@ -251,14 +251,15 @@ apps/backend/
 | [`test_orchestrator_pipeline.py`](file:///home/appdev/AgentCloud/apps/backend/tests/test_orchestrator_pipeline.py) | 6 | End-to-end happy path, AI remediation loop with unified diff, security blocker halting in `BLOCKED`, Git commit SHA mismatch guardrail, OCC version fencing, cancellation teardown. |
 | [`test_service_adapters.py`](file:///home/appdev/AgentCloud/apps/backend/tests/test_service_adapters.py) | 2 | Member 5 `ReadinessIssueInfo` mapping to `NormalizedIssue`, network/timeout error translation to `TransientInfrastructureError`. |
 | [`test_deployment_routes.py`](file:///home/appdev/AgentCloud/apps/backend/tests/test_deployment_routes.py) | 4 | `POST /deployments/orchestrate`, `GET /status`, `POST /cancel`, `POST /approve`. |
+| [`test_deployment_db_models.py`](file:///home/appdev/AgentCloud/apps/backend/tests/test_deployment_db_models.py) | 3 | Member 3 `Deployment`/`RemediationAttempt`/`DeploymentEvent` database models, `SyncSqlAlchemyDeploymentStore` atomic OCC, Member 4 Celery worker dispatching & fallback. |
 | *Existing Backend Tests* | 13 | Legacy deployment, sandbox API, sandbox cloner, and phase integration tests. |
-| **Total** | **36** | **100% Passed** |
+| **Total** | **39** | **100% Passed** |
 
 ---
 
 ### 7.2 How to Run the Tests
 
-#### Run Entire Backend Test Suite (All 36 Tests)
+#### Run Entire Backend Test Suite (All 39 Tests)
 ```bash
 .venv/bin/pytest apps/backend/tests/ -v
 ```
@@ -279,4 +280,7 @@ apps/backend/
 
 # 5. Service adapter tests
 .venv/bin/pytest apps/backend/tests/test_service_adapters.py -v
+
+# 6. Database models & Celery worker dispatch tests
+.venv/bin/pytest apps/backend/tests/test_deployment_db_models.py -v
 ```

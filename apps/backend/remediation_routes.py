@@ -3,58 +3,45 @@ remediation_routes.py
 ---------------------
 FastAPI endpoints for the Phase 3 AI Remediation Agent.
 
+Remediation now runs inside the deployment pipeline (REMEDIATING → AWAITING_APPROVAL) and its
+results live in the ``remediation_jobs`` table. Routes are scoped by deployment and require a
+session that owns the deployment; clients never pass raw sandbox IDs.
+
 Routes
 ------
-  POST  /remediate/{sandbox_id}         Start a remediation job
-  GET   /remediate/{sandbox_id}/status  Poll the status of a running job
-  GET   /remediate/{sandbox_id}/result  Get the full result once complete
-
-The remediation runs as a background task so the HTTP response is immediate.
-Clients poll /status or use the SSE stream for live tool call updates.
+  POST  /remediate/{deployment_id}          Re-run the agent while the deployment awaits approval
+  GET   /remediate/{deployment_id}/status   Status of the latest remediation job
+  GET   /remediate/{deployment_id}/result   Full result (tool calls, diff, user actions)
+  GET   /remediate/{deployment_id}/changes  Change manifest for the diff viewer
 """
 
 from __future__ import annotations
 
-import asyncio
-import json
 import logging
-import sys
-from pathlib import Path
+import re
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-# Resolve the repo-scanner path so we can import the agent package
-repo_scanner_path = Path(__file__).resolve().parents[2] / "services" / "repo-scanner"
-if str(repo_scanner_path) not in sys.path:
-    sys.path.insert(0, str(repo_scanner_path))
-
-from agent.remediation_agent import RemediationOrchestrator
-from agent.models import RemediationResult, RemediationStatus
+from config import settings
+from dependencies import get_orchestrator, get_remediation_store
+from deployment import Deployment, DeploymentOrchestrator, DeploymentState, InvalidStateTransition
+from pipeline_queue import PipelineQueue, get_pipeline_queue
+from rate_limit import rate_limited
+from session_auth import get_owned_deployment
 
 logger = logging.getLogger("agentcloud.backend.remediation_routes")
 
 router = APIRouter(prefix="/remediate", tags=["remediation"])
 
-# In-memory store for active remediation jobs (replace with Redis in prod)
-_remediation_jobs: dict[str, dict[str, Any]] = {}
-
 
 # ---------------------------------------------------------------------------
-# Request / response schemas
+# Response schemas
 # ---------------------------------------------------------------------------
-
-class RemediationRequest(BaseModel):
-    """Payload to kick off a remediation job."""
-    sandbox_id: str
-    issues: list[dict[str, Any]]     # ReadinessIssue dicts from Phase 2
-    analysis: dict[str, Any]          # Full DeploymentReadinessAnalysis.model_dump()
-
 
 class RemediationJobStatus(BaseModel):
-    sandbox_id: str
+    deployment_id: str
     status: str                       # RemediationStatus value
     attempt: int = 1
     issues_resolved: list[str] = []
@@ -65,211 +52,115 @@ class RemediationJobStatus(BaseModel):
     result_available: bool = False
 
 
-# ---------------------------------------------------------------------------
-# Background remediation task
-# ---------------------------------------------------------------------------
-
-def _run_remediation_background(
-    sandbox_id: str,
-    issues: list[dict[str, Any]],
-    analysis: dict[str, Any],
-) -> None:
-    """Blocking remediation runner executed in a thread pool by BackgroundTasks."""
-    logger.info("Starting remediation background job for sandbox: %s", sandbox_id)
-
-    _remediation_jobs[sandbox_id] = {
-        "status": RemediationStatus.RUNNING,
-        "result": None,
-        "error": None,
-    }
-
-    try:
-        orchestrator = RemediationOrchestrator(sandbox_id)
-        result = orchestrator.remediate(issues, analysis)
-        _remediation_jobs[sandbox_id]["result"] = result
-        _remediation_jobs[sandbox_id]["status"] = result.status
-        logger.info(
-            "Remediation job completed for sandbox %s with status: %s",
-            sandbox_id, result.status
-        )
-    except Exception as e:
-        logger.exception("Remediation job failed for sandbox %s: %s", sandbox_id, e)
-        _remediation_jobs[sandbox_id]["status"] = RemediationStatus.FAILED
-        _remediation_jobs[sandbox_id]["error"] = str(e)
+def _latest_job(deployment: Deployment, jobs):
+    job = jobs.latest(deployment.id)
+    if job is None:
+        if deployment.state == DeploymentState.REMEDIATING:
+            return None
+        raise HTTPException(status_code=404, detail="No remediation job found for this deployment.")
+    return job
 
 
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
 
-@router.post("/{sandbox_id}", response_model=RemediationJobStatus)
-async def start_remediation(
-    sandbox_id: str,
-    request: RemediationRequest,
-    background_tasks: BackgroundTasks,
+@router.post(
+    "/{deployment_id}",
+    response_model=RemediationJobStatus,
+    status_code=202,
+    dependencies=[Depends(rate_limited("remediate", lambda: settings.RATE_LIMIT_REMEDIATIONS_PER_HOUR))],
+)
+async def rerun_remediation(
+    deployment: Deployment = Depends(get_owned_deployment),
+    orchestrator: DeploymentOrchestrator = Depends(get_orchestrator),
+    queue: PipelineQueue = Depends(get_pipeline_queue),
 ) -> RemediationJobStatus:
-    """
-    Kick off a remediation job for the given sandbox.
+    """Discard the pending proposal and let the agent try again (only while awaiting approval)."""
+    try:
+        orchestrator.request_remediation_rerun(deployment.id)
+    except InvalidStateTransition as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    queue.enqueue_run(deployment.id)
+    return RemediationJobStatus(deployment_id=deployment.id, status="pending")
 
-    The agent starts immediately in the background. Poll
-    GET /remediate/{sandbox_id}/status for live progress.
-    """
-    if sandbox_id in _remediation_jobs:
-        existing = _remediation_jobs[sandbox_id]
-        if existing["status"] == RemediationStatus.RUNNING:
-            raise HTTPException(
-                status_code=409,
-                detail=f"A remediation job is already running for sandbox '{sandbox_id}'."
-            )
 
-    # Validate that there are actually issues to process
-    if not request.issues:
-        raise HTTPException(
-            status_code=400,
-            detail="No issues provided. Run the analyzer first (Phase 2)."
-        )
+@router.get("/{deployment_id}/status", response_model=RemediationJobStatus)
+async def get_remediation_status(
+    deployment: Deployment = Depends(get_owned_deployment),
+    jobs=Depends(get_remediation_store),
+) -> RemediationJobStatus:
+    """Returns pending/running while the agent works, then completed, failed or blocked_by_user."""
+    job = _latest_job(deployment, jobs)
+    if job is None:
+        return RemediationJobStatus(deployment_id=deployment.id, status="running")
 
-    # Register as pending before starting
-    _remediation_jobs[sandbox_id] = {
-        "status": RemediationStatus.PENDING,
-        "result": None,
-        "error": None,
-    }
-
-    background_tasks.add_task(
-        _run_remediation_background,
-        sandbox_id,
-        request.issues,
-        request.analysis,
-    )
-
-    logger.info("Queued remediation job for sandbox: %s", sandbox_id)
-
+    result: dict[str, Any] = job.result or {}
     return RemediationJobStatus(
-        sandbox_id=sandbox_id,
-        status=RemediationStatus.PENDING,
+        deployment_id=deployment.id,
+        status=job.status,
+        attempt=result.get("attempt", 1),
+        issues_resolved=result.get("issues_resolved", []),
+        issues_skipped=result.get("issues_skipped", []),
+        files_changed=result.get("files_changed", []),
+        tool_calls_count=len(result.get("tool_calls", [])),
+        error=job.error or result.get("error"),
+        result_available=bool(job.result),
     )
 
 
-@router.get("/{sandbox_id}/status", response_model=RemediationJobStatus)
-async def get_remediation_status(sandbox_id: str) -> RemediationJobStatus:
+@router.get("/{deployment_id}/result")
+async def get_remediation_result(
+    deployment: Deployment = Depends(get_owned_deployment),
+    jobs=Depends(get_remediation_store),
+) -> dict[str, Any]:
+    """Full RemediationResult: tool-call audit log, git diff, user actions, post-analysis."""
+    job = _latest_job(deployment, jobs)
+    if job is None:
+        raise HTTPException(status_code=409, detail="Remediation is still running. Poll /status for updates.")
+    if not job.result:
+        raise HTTPException(status_code=500, detail="Remediation failed with no result.")
+    return job.result
+
+
+@router.get("/{deployment_id}/changes")
+async def get_sandbox_changes(
+    deployment: Deployment = Depends(get_owned_deployment),
+    jobs=Depends(get_remediation_store),
+) -> dict[str, Any]:
     """
-    Poll the current status of a remediation job.
-
-    Returns PENDING, RUNNING, COMPLETED, FAILED, or BLOCKED_BY_USER.
-    Once COMPLETED, fetch the full result from GET /remediate/{sandbox_id}/result.
+    Phase 4 handoff endpoint: the git diff and changed file list for the diff inspector UI.
     """
-    job = _remediation_jobs.get(sandbox_id)
-    if not job:
-        raise HTTPException(
-            status_code=404,
-            detail=f"No remediation job found for sandbox '{sandbox_id}'."
-        )
+    job = _latest_job(deployment, jobs)
+    if job is None or not job.result:
+        raise HTTPException(status_code=404, detail="No result available yet.")
+    result = job.result
+    git_diff: str = result.get("git_diff", "") or ""
 
-    result: RemediationResult | None = job.get("result")
-
-    return RemediationJobStatus(
-        sandbox_id=sandbox_id,
-        status=str(job["status"]),
-        attempt=result.attempt if result else 1,
-        issues_resolved=result.issues_resolved if result else [],
-        issues_skipped=result.issues_skipped if result else [],
-        files_changed=result.files_changed if result else [],
-        tool_calls_count=len(result.tool_calls) if result else 0,
-        error=job.get("error") or (result.error if result else None),
-        result_available=result is not None,
-    )
-
-
-@router.get("/{sandbox_id}/result")
-async def get_remediation_result(sandbox_id: str) -> dict[str, Any]:
-    """
-    Get the full RemediationResult once the job has completed.
-
-    Includes:
-    - All tool call audit logs
-    - Git diff of all sandbox changes
-    - User action requests for agent_allowed=False issues
-    - Post-analysis readiness report
-    """
-    job = _remediation_jobs.get(sandbox_id)
-    if not job:
-        raise HTTPException(
-            status_code=404,
-            detail=f"No remediation job found for sandbox '{sandbox_id}'."
-        )
-
-    if job["status"] == RemediationStatus.RUNNING:
-        raise HTTPException(
-            status_code=202,
-            detail="Remediation is still running. Poll /status for updates."
-        )
-
-    result: RemediationResult | None = job.get("result")
-    if not result:
-        raise HTTPException(
-            status_code=500,
-            detail=job.get("error", "Remediation failed with no result.")
-        )
-
-    return result.model_dump()
-
-
-@router.get("/{sandbox_id}/changes")
-async def get_sandbox_changes(sandbox_id: str) -> dict[str, Any]:
-    """
-    Phase 4 handoff endpoint: returns the git diff and changed file list
-    for the Antigravity-style diff inspector UI.
-
-    Returns the structured change manifest needed by the Phase 4 diff viewer.
-    """
-    job = _remediation_jobs.get(sandbox_id)
-    if not job:
-        raise HTTPException(
-            status_code=404,
-            detail=f"No remediation job found for sandbox '{sandbox_id}'."
-        )
-
-    result: RemediationResult | None = job.get("result")
-    if not result:
-        raise HTTPException(
-            status_code=404,
-            detail="No result available yet."
-        )
-
-    # Build the Phase 4 change manifest structure
     changes = []
-    for file_path in result.files_changed:
+    for file_path in result.get("files_changed", []):
         if file_path.startswith("[DELETED] "):
             actual_path = file_path[len("[DELETED] "):]
-            changes.append({
-                "file_path": actual_path,
-                "change_type": "deleted",
-                "insertions": 0,
-                "deletions": 0,
-                "diff": f"--- {actual_path}\n+++ /dev/null\n",
-            })
+            file_diff = _extract_file_diff(actual_path, git_diff) or f"--- {actual_path}\n+++ /dev/null\n"
+            change_type = "deleted"
         else:
-            changes.append({
-                "file_path": file_path,
-                "change_type": "added",   # Will be refined by parsing the diff
-                "insertions": 0,
-                "deletions": 0,
-                "diff": _extract_file_diff(file_path, result.git_diff),
-            })
+            actual_path = file_path
+            file_diff = _extract_file_diff(file_path, git_diff)
+            change_type = "added" if "new file mode" in file_diff else "modified"
+        insertions, deletions = _count(file_diff)
+        changes.append({
+            "file_path": actual_path,
+            "change_type": change_type,
+            "insertions": insertions,
+            "deletions": deletions,
+            "diff": file_diff,
+        })
 
-    # Parse diff stats
-    total_insertions = sum(
-        line.startswith("+") and not line.startswith("+++")
-        for line in result.git_diff.splitlines()
-    )
-    total_deletions = sum(
-        line.startswith("-") and not line.startswith("---")
-        for line in result.git_diff.splitlines()
-    )
+    total_insertions, total_deletions = _count(git_diff)
 
     return {
-        "sandbox_id": sandbox_id,
+        "deployment_id": deployment.id,
+        "state": deployment.state,
         "summary": {
             "files_added": len([c for c in changes if c["change_type"] == "added"]),
             "files_modified": len([c for c in changes if c["change_type"] == "modified"]),
@@ -278,22 +169,33 @@ async def get_sandbox_changes(sandbox_id: str) -> dict[str, Any]:
             "total_deletions": total_deletions,
         },
         "changes": changes,
-        "full_diff": result.git_diff,
-        "user_actions": [ua.model_dump() for ua in result.user_actions],
+        "full_diff": git_diff,
+        "user_actions": result.get("user_actions", []),
     }
+
+
+def _count(diff: str) -> tuple[int, int]:
+    lines = diff.splitlines()
+    return (
+        sum(line.startswith("+") and not line.startswith("+++") for line in lines),
+        sum(line.startswith("-") and not line.startswith("---") for line in lines),
+    )
 
 
 def _extract_file_diff(file_path: str, full_diff: str) -> str:
     """Extract the diff section for a specific file from the full git diff output."""
+    header = re.compile(rf"^diff --git a/{re.escape(file_path)} b/")
     lines = full_diff.splitlines(keepends=True)
     capturing = False
     file_diff_lines = []
 
     for line in lines:
-        if line.startswith("diff --git") and file_path in line:
-            capturing = True
-        elif line.startswith("diff --git") and capturing:
-            break  # Next file started
+        if line.startswith("diff --git"):
+            if capturing:
+                break  # Next file started
+            capturing = bool(header.match(line))
+        elif line.startswith("--- git status ---"):
+            break
 
         if capturing:
             file_diff_lines.append(line)

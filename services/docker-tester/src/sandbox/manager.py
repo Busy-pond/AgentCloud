@@ -2,6 +2,7 @@
 
 import logging
 import threading
+from pathlib import Path
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Callable, Generator
@@ -172,9 +173,15 @@ class SandboxManager:
         self,
         sandbox_id: str,
         command: str | list[str],
-        timeout_seconds: int | None = None
+        timeout_seconds: int | None = None,
+        environment: dict[str, str] | None = None,
+        workdir: str | None = None,
     ) -> ExecutionResult:
-        """Execute a command inside an active sandbox."""
+        """Execute a command inside an active sandbox.
+
+        ``environment``/``workdir`` are only forwarded when set, so providers that implement
+        the minimal ``execute(command, timeout_seconds)`` contract keep working.
+        """
         instance = self._get_active_instance(sandbox_id)
         lifecycle = instance.lifecycle
 
@@ -183,7 +190,12 @@ class SandboxManager:
             lifecycle.transition_to(SandboxState.RUNNING, reason="Resuming execution from collecting state")
 
         try:
-            result = instance.provider.execute(command, timeout_seconds=timeout_seconds)
+            extra = {}
+            if environment:
+                extra["environment"] = environment
+            if workdir:
+                extra["workdir"] = workdir
+            result = instance.provider.execute(command, timeout_seconds=timeout_seconds, **extra)
             return result
         except Exception as e:
             logger.error("Execution error in sandbox '%s': %s", sandbox_id, e)
@@ -452,6 +464,29 @@ class SandboxManager:
         """Upload a file or payload into the sandbox workspace."""
         instance = self._get_active_instance(sandbox_id)
         instance.provider.upload_file(source, destination_path)
+
+    def owns(self, sandbox_id: str) -> bool:
+        """True only for active sandboxes created by this manager (never arbitrary containers)."""
+        with self._lock:
+            return sandbox_id in self._active_sandboxes
+
+    def get_workspace_path(self, sandbox_id: str) -> Path:
+        """Host path bind-mounted at /workspace inside the sandbox."""
+        instance = self._get_active_instance(sandbox_id)
+        path = getattr(instance.provider, "workspace_path", None)
+        if path is None:
+            raise SandboxNotFoundError(f"Sandbox '{sandbox_id}' has no workspace directory.")
+        return Path(path)
+
+    def get_config(self, sandbox_id: str) -> SandboxConfig:
+        return self._get_active_instance(sandbox_id).config
+
+    def isolate_network(self, sandbox_id: str) -> None:
+        """Cut all network access for a sandbox (e.g. once cloning has finished)."""
+        instance = self._get_active_instance(sandbox_id)
+        isolate = getattr(instance.provider, "isolate_network", None)
+        if isolate is not None:
+            isolate()
 
     def destroy_sandbox(self, sandbox_id: str) -> None:
         """Destroy an active sandbox and reclaim all resources.

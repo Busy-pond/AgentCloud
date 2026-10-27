@@ -30,14 +30,10 @@ sequenceDiagram
 
 ## Features
 
-| Feature | Component | Description |
-|---------|-----------|-------------|
-| **Auto-Startup Orchestration** | `apps/frontend/app.py` | Automatically checks health of backend (:8000) and services, launching background processes seamlessly if they are offline. |
-| **Live Telemetry & Metrics** | `components/` & `services/backend_client.py` | Displays real-time CPU, memory, process counts, and container lifecycle events from the active sandbox. |
-| **Deployment Readiness Inspector** | `pages_modules/overview.py` | Displays tech-stack breakdowns, blocking deployment issues, detected databases, and missing environment secrets. |
-| **AI Remediation & Git Diff UI** | `components/git_status_card.py` | Visualizes the git diff and file edits produced by the Gemini AI agent operating inside the sandbox. |
-| **Test Runner & Terminal Output** | `services/test_runner.py` | Runs project pytest suites directly with pass-rate graphs and live terminal output streaming. |
-| **System Architecture Visualizer** | `components/architecture_diagram.py` | Renders dynamic Mermaid system architecture diagrams reflecting pipeline state. |
+- **GitHub OAuth Flow**: Allows users to securely connect their GitHub account and authorize the AgentCloud GitHub App to access specific repositories.
+- **Repository Management**: Fetches and displays a list of authorized repositories (public and private) from the connected GitHub account.
+- **Deploy and manage apps** (`pages_modules/deployments.py`): start a deployment, watch the live pipeline timeline, review and approve the AI agent's diff, enter secrets (password inputs), read build/test/app logs, open the live URL, and Stop / Start / Redeploy / Delete.
+- **Codebase Analysis**: Provides a one-click UI to trigger static analysis on selected repositories. The frontend communicates with the backend API to securely clone, scan, and display detailed tech-stack architecture data in real-time.
 
 ---
 
@@ -53,7 +49,20 @@ sequenceDiagram
 
 ### Prerequisites
 
-Ensure you have your Python virtual environment activated:
+Install `requirements.txt`. Configuration comes from the environment:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `BACKEND_URL` | `http://localhost:8000` | API URL used server-side by Streamlit (compose: `http://backend:8000`) |
+| `PUBLIC_BACKEND_URL` | `BACKEND_URL` | API URL as the browser sees it (the GitHub connect link) |
+| `GITHUB_APP_INSTALL_URL` | — | Direct install page (fallback display only; connecting goes through the backend for CSRF state) |
+
+Sessions: after GitHub redirects back with a single-use `login_code`, the app exchanges it at
+`POST /auth/session` and keeps the bearer token in server-side session state only.
+
+### Running the App locally
+
+Run the Streamlit application using the following command:
 
 ```bash
 source .venv/bin/activate
@@ -67,6 +76,7 @@ Run the Streamlit application using:
 ```bash
 streamlit run apps/frontend/app.py
 ```
+
 *(or from `apps/frontend`: `streamlit run app.py` or `streamlit run streamlit_app.py`)*
 
 The dashboard will open automatically in your browser at `http://localhost:8501`. If the backend API is not yet running, the application can automatically start it in the background.

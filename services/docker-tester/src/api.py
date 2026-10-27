@@ -1,60 +1,315 @@
-from fastapi import FastAPI, BackgroundTasks, HTTPException
-from pydantic import BaseModel
+"""docker-tester API: the only AgentCloud service with access to the Docker socket.
+
+Every route except ``/healthz`` requires ``Authorization: Bearer $DOCKER_TESTER_TOKEN``.
+The Traefik route feed uses its own ``TRAEFIK_PROVIDER_TOKEN`` because Traefik's HTTP
+provider can only be pointed at a URL.
+"""
+
+from __future__ import annotations
+
+import hmac
 import logging
-from sandbox.manager import SandboxManager
+import threading
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
+from pydantic import BaseModel, Field
+
+from app_runtime import AppDeployer, AppTester, reconcile_orphans
+from auth import require_service_token
+from builder import BuildRequestError, ImageBuilder
+from observability_routes import router as observability_router
 from sandbox.config import SandboxConfig
+from sandbox.exceptions import MaxSandboxesExceededError, SandboxNotFoundError
+from sandbox.manager import SandboxManager
+from settings import TesterSettings, settings as default_settings
+from workspaces import WorkspaceError, WorkspaceService
 
-app = FastAPI(title="Docker Tester API")
 logger = logging.getLogger("agentcloud.docker_tester.api")
-manager = SandboxManager(default_config=SandboxConfig(memory_limit="1g"))
 
-class Payload(BaseModel):
-    repository: dict
-    analysis: dict
 
-@app.post("/test")
-async def run_test(payload: Payload, background_tasks: BackgroundTasks):
-    try:
-        sandbox_id = manager.create_sandbox()
-        # Mocking the actual test run for now. In reality, we would execute test commands based on payload.analysis
-        # and wait for it.
-        # result = manager.execute_in_sandbox(sandbox_id, "pytest")
-        # passed = result.exit_code == 0
-        
-        return {
-            "passed": True,
-            "sandbox_id": sandbox_id,
-            "logs": "All tests passed (mocked)."
-        }
-    except Exception as e:
-        logger.error(f"Test failed: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+# ---------------------------------------------------------------------------
+# Request models
+# ---------------------------------------------------------------------------
 
-@app.post("/deploy")
-async def run_deploy(payload: Payload):
-    try:
-        sandbox_id = manager.create_sandbox()
-        # Mocking the deploy run
-        return {
-            "status": "running",
-            "sandbox_id": sandbox_id,
-            "url": f"http://{sandbox_id}.agentcloud.test",
-        }
-    except Exception as e:
-        logger.error(f"Deploy failed: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+class WorkspaceCreate(BaseModel):
+    repo_full_name: str
+    clone_url: str
+    ref: str | None = None
+    github_token: str = Field(..., min_length=1, repr=False)
 
-@app.delete("/sandboxes/{sandbox_id}")
-async def cleanup_sandbox(sandbox_id: str):
-    try:
-        cleaned = manager.destroy_sandbox(sandbox_id)
-        if not cleaned:
+
+class ExecRequest(BaseModel):
+    argv: list[str] = Field(..., min_length=1)
+    timeout: int = Field(default=60, ge=1, le=600)
+    workdir: str | None = None
+
+
+class FileWrite(BaseModel):
+    path: str
+    content: str
+
+
+class BuildRequest(BaseModel):
+    deployment_id: str = Field(..., pattern=r"^[a-z0-9-]{1,64}$")
+    commit_sha: str = Field(default="latest", pattern=r"^[A-Za-z0-9._-]{1,64}$")
+    context: str = "."
+    dockerfile: str = "Dockerfile"
+
+
+class AppTestRequest(BaseModel):
+    image: str = Field(..., pattern=r"^agentcloud/app-[a-z0-9-]{1,64}:[A-Za-z0-9._-]{1,64}$")
+    deployment_id: str = ""
+    env: dict[str, str] = Field(default_factory=dict, repr=False)
+    port: int | None = Field(default=None, ge=1, le=65535)
+    exposed_ports: list[int] = Field(default_factory=list)
+    test_command: str | None = None
+
+
+class DeployRequest(BaseModel):
+    image: str = Field(..., pattern=r"^agentcloud/app-[a-z0-9-]{1,64}:[A-Za-z0-9._-]{1,64}$")
+    slug: str
+    port: int = Field(..., ge=1, le=65535)
+    deployment_id: str = ""
+    env: dict[str, str] = Field(default_factory=dict, repr=False)
+
+
+# ---------------------------------------------------------------------------
+# App factory
+# ---------------------------------------------------------------------------
+
+def _docker_client_provider():
+    lock = threading.Lock()
+    holder: dict[str, Any] = {}
+
+    def provider():
+        with lock:
+            if "client" not in holder:
+                import docker
+
+                holder["client"] = docker.from_env()
+            return holder["client"]
+
+    return provider
+
+
+def create_app(
+    settings: TesterSettings | None = None,
+    manager: SandboxManager | None = None,
+    client_provider=None,
+    reconcile_on_startup: bool = True,
+) -> FastAPI:
+    settings = settings or default_settings
+    client_provider = client_provider or _docker_client_provider()
+    manager = manager or SandboxManager(
+        default_config=SandboxConfig(
+            base_image=settings.sandbox_image,
+            workspace_root=settings.workspace_root,
+            max_concurrent_sandboxes=settings.max_concurrent_sandboxes,
+            memory_limit=settings.sandbox_memory_limit,
+            run_as_user=settings.sandbox_run_as_user,
+        )
+    )
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        if reconcile_on_startup:
+            try:
+                report = reconcile_orphans(client_provider(), settings.workspace_root)
+                logger.info("startup reconciliation", extra={"report": report})
+            except Exception as exc:  # Docker not reachable yet; /readyz will report it
+                logger.warning("startup reconciliation skipped: %s", exc)
+        yield
+        manager.destroy_all()
+
+    app = FastAPI(title="AgentCloud docker-tester", lifespan=lifespan)
+    app.state.settings = settings
+    app.state.manager = manager
+    app.state.workspaces = WorkspaceService(manager, settings)
+    app.state.builder = ImageBuilder(client_provider, settings, manager.get_observability_store())
+    app.state.tester = AppTester(client_provider, settings)
+    app.state.deployer = AppDeployer(client_provider, settings)
+    app.state.client_provider = client_provider
+
+    @app.exception_handler(SandboxNotFoundError)
+    async def _not_found(_: Request, exc: SandboxNotFoundError):
+        return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+    @app.exception_handler(WorkspaceError)
+    async def _workspace_error(_: Request, exc: WorkspaceError):
+        return JSONResponse(status_code=exc.status_code, content={"detail": str(exc)})
+
+    @app.exception_handler(MaxSandboxesExceededError)
+    async def _capacity(_: Request, exc: MaxSandboxesExceededError):
+        return JSONResponse(status_code=429, content={"detail": str(exc)})
+
+    @app.exception_handler(BuildRequestError)
+    async def _bad_build(_: Request, exc: BuildRequestError):
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+    @app.exception_handler(LookupError)
+    async def _lookup(_: Request, exc: LookupError):
+        return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+    @app.get("/healthz")
+    def healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/traefik/dynamic")
+    def traefik_dynamic(request: Request, token: str = Query(default="")) -> dict[str, Any]:
+        expected = request.app.state.settings.traefik_provider_token
+        if not expected or not hmac.compare_digest(token, expected):
+            raise HTTPException(status_code=401, detail="Invalid provider token")
+        return request.app.state.deployer.traefik_dynamic_config()
+
+    app.include_router(_build_router())
+    app.include_router(observability_router)
+    return app
+
+
+def _build_router() -> APIRouter:
+    router = APIRouter(dependencies=[Depends(require_service_token)])
+
+    def ws(request: Request) -> WorkspaceService:
+        return request.app.state.workspaces
+
+    @router.get("/readyz")
+    def readyz(request: Request) -> dict[str, Any]:
+        try:
+            request.app.state.client_provider().ping()
+        except Exception:
+            raise HTTPException(status_code=503, detail="Docker daemon unreachable")
+        return {"status": "ready", "active_sandboxes": request.app.state.manager.active_sandboxes_count}
+
+    # -- Workspaces ---------------------------------------------------------
+
+    @router.post("/workspaces", status_code=201)
+    def create_workspace(body: WorkspaceCreate, request: Request) -> dict[str, Any]:
+        return ws(request).create(body.repo_full_name, body.clone_url, body.ref, body.github_token)
+
+    @router.post("/workspaces/{sandbox_id}/analyze")
+    def analyze_workspace(sandbox_id: str, request: Request) -> dict[str, Any]:
+        return ws(request).analyze(sandbox_id)
+
+    @router.post("/workspaces/{sandbox_id}/exec")
+    def exec_in_workspace(sandbox_id: str, body: ExecRequest, request: Request) -> dict[str, Any]:
+        return ws(request).exec(sandbox_id, body.argv, body.timeout, body.workdir)
+
+    @router.get("/workspaces/{sandbox_id}/files")
+    def read_file(sandbox_id: str, request: Request, path: str = Query(...), max_bytes: int = Query(default=512_000, ge=1, le=2_000_000)) -> dict[str, Any]:
+        return ws(request).read_file(sandbox_id, path, max_bytes)
+
+    @router.put("/workspaces/{sandbox_id}/files")
+    def write_file(sandbox_id: str, body: FileWrite, request: Request) -> dict[str, Any]:
+        return ws(request).write_file(sandbox_id, body.path, body.content)
+
+    @router.delete("/workspaces/{sandbox_id}/files")
+    def delete_file(sandbox_id: str, request: Request, path: str = Query(...)) -> dict[str, Any]:
+        return ws(request).delete_file(sandbox_id, path)
+
+    @router.get("/workspaces/{sandbox_id}/diff")
+    def workspace_diff(sandbox_id: str, request: Request) -> dict[str, Any]:
+        return ws(request).diff(sandbox_id)
+
+    @router.get("/workspaces/{sandbox_id}/changes")
+    def workspace_changes(sandbox_id: str, request: Request) -> dict[str, Any]:
+        return {"changes": ws(request).changes(sandbox_id)}
+
+    @router.post("/workspaces/{sandbox_id}/build")
+    def build_image(sandbox_id: str, body: BuildRequest, request: Request) -> dict[str, Any]:
+        manager: SandboxManager = request.app.state.manager
+        if not manager.owns(sandbox_id):
+            raise SandboxNotFoundError(f"Workspace '{sandbox_id}' not found.")
+        tag = f"agentcloud/app-{body.deployment_id}:{body.commit_sha[:12].lower()}"
+        return request.app.state.builder.build(
+            repo_root=manager.get_workspace_path(sandbox_id) / "repository",
+            context=body.context,
+            dockerfile=body.dockerfile,
+            tag=tag,
+            log_key=sandbox_id,
+            labels={"agentcloud.deployment.id": body.deployment_id},
+        )
+
+    @router.delete("/workspaces/{sandbox_id}")
+    def delete_workspace(sandbox_id: str, request: Request) -> dict[str, str]:
+        ws(request).delete(sandbox_id)
+        return {"status": "deleted", "sandbox_id": sandbox_id}
+
+    @router.delete("/sandboxes/{sandbox_id}")
+    def cleanup_sandbox(sandbox_id: str, request: Request) -> dict[str, str]:
+        manager: SandboxManager = request.app.state.manager
+        if not manager.owns(sandbox_id):
             return {"status": "skipped", "message": "Sandbox already cleaned or not found"}
+        manager.destroy_sandbox(sandbox_id)
         return {"status": "success", "message": "Sandbox destroyed"}
-    except Exception as e:
-        logger.error(f"Cleanup failed for {sandbox_id}: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+
+    # -- Test & deploy ------------------------------------------------------
+
+    @router.post("/test")
+    def run_test(body: AppTestRequest, request: Request) -> dict[str, Any]:
+        try:
+            return request.app.state.tester.run(
+                image=body.image,
+                env=body.env,
+                port=body.port,
+                exposed_ports=body.exposed_ports,
+                test_command=body.test_command,
+                deployment_id=body.deployment_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @router.post("/deploy")
+    def run_deploy(body: DeployRequest, request: Request) -> dict[str, Any]:
+        try:
+            return request.app.state.deployer.deploy(
+                slug=body.slug, image=body.image, port=body.port, env=body.env, deployment_id=body.deployment_id
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @router.get("/apps")
+    def list_apps(request: Request) -> dict[str, Any]:
+        return {"apps": request.app.state.deployer.list_apps()}
+
+    @router.post("/apps/{slug}/stop")
+    def stop_app(slug: str, request: Request) -> dict[str, Any]:
+        return request.app.state.deployer.stop(slug)
+
+    @router.post("/apps/{slug}/start")
+    def start_app(slug: str, request: Request) -> dict[str, Any]:
+        return request.app.state.deployer.start(slug)
+
+    @router.delete("/apps/{slug}")
+    def delete_app(slug: str, request: Request, remove_image: bool = True) -> dict[str, Any]:
+        try:
+            return request.app.state.deployer.remove(slug, remove_image=remove_image)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @router.get("/apps/{slug}/logs")
+    def app_logs(slug: str, request: Request, tail: int = Query(default=200, ge=1, le=5000), follow: bool = False):
+        deployer: AppDeployer = request.app.state.deployer
+        if not follow:
+            return PlainTextResponse(deployer.logs(slug, tail))
+        stream = deployer.follow_logs(slug, tail)
+
+        def _sse():
+            for chunk in stream:
+                for line in chunk.decode("utf-8", errors="replace").splitlines():
+                    yield f"data: {line}\n\n"
+
+        return StreamingResponse(_sse(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+    return router
+
+
+app = create_app()
+
 
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run(app, host="0.0.0.0", port=9999)

@@ -1,99 +1,69 @@
 # Project Implementation Status
 
-This document summarizes the current implementation status across the core components of the AgentCloud ecosystem.
+What is built across AgentCloud, as of the deployment-pipeline work (Milestones 0–8).
 
-## 0. Frontend Applications
+## Frontend (`apps/frontend`)
 
-### A. Next.js Web Application (`apps/web`)
-The primary web dashboard built with Next.js 15 (App Router) and TypeScript.
+- Connect GitHub through the backend (`/github/install`, CSRF state). The single-use login code is
+  exchanged for a bearer session that is kept in server-side Streamlit state.
+- Repository discovery, sandboxed analysis, and a **Deploy** button.
+- **Deployments** page: list with state badges, plus a detail view with a live timeline (2 s
+  polling), readiness issues, the agent's diff (per-file unified diffs, Approve/Reject/Open PR), a
+  password secrets form, build/test logs, the app URL, app logs, and Stop/Start/Redeploy/Delete.
+- `BACKEND_URL`, `PUBLIC_BACKEND_URL` and `GITHUB_APP_INSTALL_URL` come from the environment.
+- The older dashboard pages (metrics, git ops, testing) still show demo data where no live
+  endpoint exists.
 
-**Implemented Features:**
-*   **Projects Management:** Dashboard for organizing projects, viewing active repositories, and tracking pipeline states (`/projects`).
-*   **Project Creation Wizard:** Multi-step wizard to initialize projects, select templates, and configure repository sources (`/projects/new`).
-*   **Project Overview & Inspection:** Tabbed dashboard for deployment status, logs, automated remediation fixes, and pipeline diagnostics (`/projects/[id]`).
-*   **Settings Management:** Environment variable configuration, deployment branches, and repository settings (`/projects/[id]/settings`).
-*   **Local & Remote Persistence:** Client-side persistence layer with support for backend synchronization (`lib/projectStorage.ts`, `lib/projects.ts`).
+## Backend + worker (`apps/backend`)
 
-### B. Streamlit Analytics Console (`apps/frontend`)
-The developer observability cockpit for real-time telemetry and test execution.
+- Postgres persistence (SQLAlchemy + Alembic): sessions, deployments, deployment_events,
+  remediation_jobs, app_secrets.
+- Resumable `DeploymentOrchestrator`: clone → scan → remediate (approval gate) → secrets gate →
+  build → test → deploy. Every transition persists an event and publishes to Redis.
+- Celery runs the pipeline with only the deployment ID on the queue. Tasks are acked late; an
+  interrupted stage is recorded as ERROR. `reconcile_apps` runs at worker start and every 10 minutes.
+- Security: OAuth-during-install verification plus CSRF state, bearer sessions with a 24 h
+  expiry, ownership checks on every resource, rate limits, per-user caps, generic error bodies,
+  and JSON logs with token redaction.
 
-**Implemented Features:**
-*   **Auto-Startup System:** Automatically detects offline backend/services and launches them in the background.
-*   **Live Metrics & Telemetry:** Visualizes real-time CPU, memory, active process counts, and container events.
-*   **AI Remediation & Git Ops UI:** Displays file diffs, insertions/deletions, and modified files from AI agent repairs.
-*   **Test Runner:** Runs test suites with live stdout/stderr streaming and pass-rate visualizations.
+## docker-tester (`services/docker-tester`)
 
----
+- The only holder of the Docker socket. Every route needs the shared service token.
+- Workspaces: one-shot credential clone, network cut after clone, analyzer, argv-only exec,
+  path-checked file read/write/delete, diff and change sets. Only sandboxes it created are
+  addressable.
+- Builds with docker-py (timeout and memory cap, logs streamed into the observability store).
+- Real smoke test on an internal network: HTTP probe or HEALTHCHECK, optional test command,
+  containers always removed.
+- App runtime: `app-<slug>` on `agentcloud-apps`, `unless-stopped`, `AppRuntimeConfig` limits,
+  non-root, `no-new-privileges`, all capabilities dropped. Traefik reads routes from
+  `/traefik/dynamic` (Traefik needs no socket).
+- Start-up reconciliation removes orphaned sandboxes, test containers, networks and workspace dirs.
+- Read-only observability routes (moved from the backend) with a bounded SSE stream.
 
-## 1. Backend Core & Control Plane (`apps/backend`)
+## Analyzer and agent (`services/repo-scanner`)
 
-The backend is a FastAPI application that serves as the central control and orchestration plane.
+- The analyzer is unchanged and runs inside `agentcloud-analyzer-sandbox`.
+- `SandboxTools` now calls docker-tester over HTTP with the same public methods. `search_files`
+  uses argv, and `run_command` has a binary allowlist, no shell operators and a 120 s cap.
+- The agent refuses to dry-run when `REQUIRE_GEMINI` is set (the default in production).
 
-**Implemented Features:**
-*   **Authentication & User Domain (`/api/auth`, `/api/users`):**
-    *   JWT-based user registration, login, refresh, and profile management.
-    *   Bcrypt password hashing and secure dependency injection (`get_current_user`).
-*   **Projects & Repositories Domain (`/api/projects`, `/api/repositories`):**
-    *   Full CRUD persistence for projects and repositories.
-    *   Unique slug generation, ownership validation, and cascading deletes.
-*   **Database & Migrations (`alembic/`, `apps/backend/models/`, `apps/backend/db/`):**
-    *   Async SQLAlchemy 2.0 engine using `asyncpg`.
-    *   Alembic schema migrations with models for `User`, `Project`, `Repository`, and `GitHubConnection`.
-*   **GitHub Integration (`/github`):**
-    *   OAuth and installation lifecycle management (`/github/setup`, `/github/repositories`).
-    *   Dynamic GitHub App installation token generation with automatic retries and timeout protection.
-*   **Sandboxed Repository Analysis (`/github/analyze`):**
-    *   Clones private repositories directly inside Docker sandboxes (`SandboxedRepositoryAnalyzer`).
-*   **AI Remediation Engine (`/remediate`):**
-    *   Asynchronous job runner (`RemediationJobManager`) managing agent execution.
-    *   Status polling, execution results, and git diff summaries (`/changes`).
-*   **Sandbox Observability (`/sandboxes`):**
-    *   Snapshot retrieval, real-time process listing, security state, and SSE live telemetry.
-*   **Deployment Orchestration (`/deployments`):**
-    *   State machine and asynchronous background task deployment executor.
+## Infrastructure
 
----
+- Per-service UTF-8 requirements, plus `requirements-dev.txt`.
+- Dockerfiles in `infrastructure/docker/` (python:3.11-slim, uid 10001, HEALTHCHECK).
+- `docker-compose.yml` (dev) and `docker-compose.prod.yml` (Traefik + Let's Encrypt, ports
+  80/443 only, named volumes, log rotation). `Makefile`, `scripts/init-env.sh`, `scripts/dev-up.sh`.
+- CI (`.github/workflows/ci.yml`): lint and unit tests, compose validation, image builds (pushed to
+  GHCR on `main`), Docker integration tests, and an optional SSH deploy.
 
-## 2. Sandbox Foundation (`services/docker-tester`)
+## Known limitations
 
-The Docker Tester service is the isolated execution runtime foundation.
-
-**Implemented Features:**
-*   **Provider-Agnostic Interface (`SandboxProvider`):** Decoupled abstract contract implemented by `DockerSandboxProvider`.
-*   **Lifecycle State Machine (`SandboxLifecycle`):** Strictly enforces valid transitions (`CREATED` → `PREPARING` → `RUNNING` ↔ `COLLECTING` → `CLEANING` → `DESTROYED`, plus `FAILED`) with immutable UTC audit logging.
-*   **Resource & Configuration Bounds (`SandboxConfig`):** Enforces CPU limits (nanocpus), memory bounds, PID caps, command timeouts, and network isolation policies.
-*   **Security & Hardening:** Non-privileged containers (`no-new-privileges: true`), path traversal protection on file uploads, and inter-container chatter disabled (`enable_icc: false`).
-*   **Dynamic Dependency Loading:** Support for `setup_commands` to inject niche dependencies on container startup.
-*   **Guaranteed Cleanup (`CleanupManager`):** Thread-safe, idempotent destruction of containers, bridge networks, and temporary workspaces.
-
----
-
-## 3. Deep Inspection Engine (`services/repo-scanner/analyzer`)
-
-The static codebase inspection engine evaluating repository readiness.
-
-**Implemented Features:**
-*   **Component Classifier & Detectors:** Detects backend frameworks (FastAPI, Flask, Django, Express, NestJS, Koa) and frontend frameworks (React, Next.js, Vue, Angular, Svelte) with confidence scoring.
-*   **Database Detection:** Identifies PostgreSQL, MySQL, SQLite, MongoDB, Redis, and ORM usage.
-*   **Environment & Secrets Audit:** Detects `.env` files, required variables, and flags missing deployment secrets.
-*   **Infrastructure Scanner:** Discovers `Dockerfile`, `docker-compose.yml`, and build configurations.
-*   **Readiness Rules Engine:** Evaluates deployment readiness and produces structured `DeploymentReadinessAnalysis` schemas.
-
----
-
-## 4. AI Remediation Agent (`services/repo-scanner/agent`)
-
-The autonomous LLM-driven remediation agent fixing deployment blockers inside sandboxes.
-
-**Implemented Features:**
-*   **Multi-Provider LLM Integration (`llm_providers.py`):** Pluggable providers supporting Google Gemini, Groq (Llama-3), and OpenAI.
-*   **Sandbox Tooling (`sandbox_tools.py`):** Secure tool suite allowing LLMs to read files, write code, run shell commands, and compute git diffs in container isolation.
-*   **Remediation Loop (`remediation_agent.py`):** Diagnoses readiness issues, generates targeted fixes (Dockerfiles, config files, script fixes), verifies them via test commands, and returns structured resolution reports.
-
----
-
-## 5. Remaining & Leftover Engineering Work
-
-For a comprehensive inventory of all pending, incomplete, and roadmap work across every subsystem, see:
-👉 **[Leftover Work & Engineering Roadmap](file:///home/appdev/AgentCloud/docs/LEFTOVER_WORK.md)**
-
+- `restricted_egress` is not an allow-list. Sandboxes get full egress only while cloning and none
+  afterwards. Builds and apps have normal outbound access.
+- All apps share the `agentcloud-apps` network, so there is no per-tenant network isolation.
+- v1 builds and deploys one component per repository (`primary_component`). Monorepos with
+  several deployable services deploy only the selected one.
+- Repositories without a Dockerfile need the agent (Gemini) to write one. There is no
+  deterministic Dockerfile generator.
+- Redeploy stops the old container before starting the new one, so there is a brief downtime.

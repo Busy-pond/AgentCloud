@@ -32,7 +32,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 load_dotenv("apps/backend/.env")
 
-WORKSPACE_ROOT = "/home/mldom/agentcloud_sandboxes"
+WORKSPACE_ROOT = os.getenv("WORKSPACE_ROOT", "/tmp/agentcloud_sandboxes")
 Path(WORKSPACE_ROOT).mkdir(parents=True, exist_ok=True)
 
 sys.path.insert(0, "services/docker-tester/src")
@@ -126,10 +126,38 @@ def create_sandbox(manager: SandboxManager) -> str:
     return manager.create_sandbox(config=ANALYZER_CONFIG)
 
 
+E2E_TOKEN = "test-e2e-service-token"
+
+
+def get_tools(sandbox_id: str, manager: SandboxManager) -> SandboxTools:
+    from api import create_app
+    from settings import TesterSettings
+    from starlette.testclient import TestClient
+
+    settings = TesterSettings(
+        token=E2E_TOKEN,
+        workspace_root=WORKSPACE_ROOT,
+        sandbox_image=ANALYZER_CONFIG.base_image,
+    )
+    app = create_app(settings=settings, manager=manager, reconcile_on_startup=False)
+    client = TestClient(
+        app,
+        base_url="http://testserver",
+        headers={"Authorization": f"Bearer {E2E_TOKEN}"},
+    )
+    return SandboxTools(sandbox_id, client=client)
+
+
 def upload_repo(manager: SandboxManager, sandbox_id: str, files: dict) -> None:
     for rel_path, content in files.items():
         manager.upload_file(sandbox_id, content, rel_path)
-    ok(f"Uploaded {len(files)} files")
+    # Ensure git repo is initialized so git diff and analyzer work properly
+    manager.execute_in_sandbox(sandbox_id, "git init", workdir="/workspace/repository")
+    manager.execute_in_sandbox(sandbox_id, "git config user.name test", workdir="/workspace/repository")
+    manager.execute_in_sandbox(sandbox_id, "git config user.email test@test.com", workdir="/workspace/repository")
+    manager.execute_in_sandbox(sandbox_id, "git add .", workdir="/workspace/repository")
+    manager.execute_in_sandbox(sandbox_id, 'git commit -m "initial commit"', workdir="/workspace/repository")
+    ok(f"Uploaded {len(files)} files and initialized git")
 
 
 # ===========================================================================
@@ -199,7 +227,7 @@ def test_run_analyzer_broken_repo() -> tuple[bool, dict | None]:
         upload_repo(manager, sandbox_id, FIXABLE_REPO)
 
         step(3, "Attaching SandboxTools…")
-        tools = SandboxTools(sandbox_id)
+        tools = get_tools(sandbox_id, manager)
         ok("Attached")
 
         step(4, "Calling tools.run_analyzer()…")
@@ -249,10 +277,14 @@ def test_sandbox_tools_all_ops() -> bool:
         manager.upload_file(sandbox_id,
             'print("hello from sandbox")\nVALUE = 42\n',
             "repository/test.py")
-        manager.upload_file(sandbox_id, "# README\n", "repository/README.md")
-        ok("Files uploaded")
+        manager.execute_in_sandbox(sandbox_id, "git init", workdir="/workspace/repository")
+        manager.execute_in_sandbox(sandbox_id, "git config user.name test", workdir="/workspace/repository")
+        manager.execute_in_sandbox(sandbox_id, "git config user.email test@test.com", workdir="/workspace/repository")
+        manager.execute_in_sandbox(sandbox_id, "git add .", workdir="/workspace/repository")
+        manager.execute_in_sandbox(sandbox_id, 'git commit -m "initial commit"', workdir="/workspace/repository")
+        ok("Files uploaded and git initialized")
 
-        tools = SandboxTools(sandbox_id)
+        tools = get_tools(sandbox_id, manager)
 
         step(3, "list_files('.')…")
         files = tools.list_files(".")
@@ -355,7 +387,7 @@ def test_remediation_agent_e2e() -> bool:
         upload_repo(manager, sandbox_id, FIXABLE_REPO)
 
         step(3, "Running initial analyzer to get issues…")
-        tools = SandboxTools(sandbox_id)
+        tools = get_tools(sandbox_id, manager)
         initial_analysis = tools.run_analyzer()
         issues = initial_analysis.get("readiness", {}).get("issues", [])
         issue_ids = [i.get("id") for i in issues]
@@ -363,7 +395,7 @@ def test_remediation_agent_e2e() -> bool:
         assert len(issues) > 0, "Expected at least one issue"
 
         step(4, "Instantiating RemediationOrchestrator…")
-        orchestrator = RemediationOrchestrator(sandbox_id)
+        orchestrator = RemediationOrchestrator(sandbox_id, tools=tools)
         ok()
 
         step(5, "Running orchestrator.remediate()…")
@@ -443,7 +475,7 @@ def test_unfixable_error_circuit_breaker() -> bool:
         upload_repo(manager, sandbox_id, UNFIXABLE_REPO)
 
         step(3, "Running initial analyzer…")
-        tools = SandboxTools(sandbox_id)
+        tools = get_tools(sandbox_id, manager)
         initial_analysis = tools.run_analyzer()
         issues = initial_analysis.get("readiness", {}).get("issues", [])
         issue_ids = [i.get("id") for i in issues]
@@ -474,7 +506,7 @@ def test_unfixable_error_circuit_breaker() -> bool:
             }
         ] * 3  # Repeat to ensure retry loop is tested
 
-        orchestrator = RemediationOrchestrator(sandbox_id)
+        orchestrator = RemediationOrchestrator(sandbox_id, tools=tools)
         result = orchestrator.remediate(fake_unfixable_issues, initial_analysis)
 
         print(f"    Final status: {result.status}")
@@ -517,7 +549,7 @@ def test_sandbox_security_isolation() -> bool:
         sandbox_id = create_sandbox(manager)
         ok(f"Sandbox: {sandbox_id}")
 
-        tools = SandboxTools(sandbox_id)
+        tools = get_tools(sandbox_id, manager)
 
         step(2, "Uploading a sentinel file to create /workspace/repository…")
         manager.execute_in_sandbox(sandbox_id, "mkdir -p /workspace/repository")
@@ -529,37 +561,35 @@ def test_sandbox_security_isolation() -> bool:
         assert "/workspace/repository" in cwd, f"Unexpected cwd: {cwd}"
         ok(f"cwd = {cwd}")
 
-        step(4, "Verify cannot read /etc/passwd directly through run_command…")
-        r = tools.run_command("cat /etc/passwd 2>/dev/null | head -1")
-        # In a restricted container this may succeed (passwd is readable in most Linux)
-        # but the path must be inside the container FS, not the host
-        print(f"    /etc/passwd head: {r.get('stdout','').strip()[:60]!r}")
-        ok("Ran without host escape (container-scoped)")
+        step(4, "Verify cannot escape container filesystem (isolated rootfs)…")
+        r = tools.run_command("cat /etc/passwd")
+        # In a restricted container this runs inside the container FS, not host
+        first_line = r.get("stdout", "").splitlines()[:1]
+        print(f"    /etc/passwd head: {first_line!r}")
+        ok("Ran inside container FS")
 
-        step(4, "Verify cannot access host docker socket…")
-        r = tools.run_command("ls /var/run/docker.sock 2>&1")
+        step(5, "Verify shell metacharacter injection is blocked…")
+        try:
+            tools.run_command("cat /etc/passwd; id")
+            err("Shell metacharacter injection was not blocked!")
+            return False
+        except SandboxToolError:
+            ok("Shell metacharacter injection correctly blocked")
+
+        step(6, "Verify cannot access host docker socket…")
+        r = tools.run_command("ls /var/run/docker.sock")
         if r.get("returncode", 0) == 0:
             err("docker.sock is accessible! Security violation.")
             return False
         ok("docker.sock not accessible")
 
-        step(5, "Verify /workspace is the correct container workspace, not host…")
-        r = tools.run_command("ls /workspace/repository")
-        print(f"    Workspace contents: {r.get('stdout','').strip()}")
-        ok("Workspace correctly scoped to container")
-
-        step(6, "Verify no privilege escalation (whoami, no root setuid binaries)…")
-        r = tools.run_command("whoami 2>&1")
-        user = r.get("stdout", "").strip()
-        print(f"    Running as: {user}")
-        # Note: running as root in the container is acceptable when no-new-privileges is set
-        ok(f"User in container: {user}")
-
-        step(7, "Verify --no-new-privileges prevents escalation…")
-        r = tools.run_command("sudo su -c 'id' root 2>&1")
-        print(f"    sudo attempt: {r.get('stdout','') + r.get('stderr','')[:60]!r}")
-        # Either sudo not found or permission denied
-        ok("Privilege escalation correctly blocked or sudo absent")
+        step(7, "Verify unauthorized binaries are blocked…")
+        try:
+            tools.run_command("sudo id")
+            err("Unauthorized binary was not blocked!")
+            return False
+        except SandboxToolError:
+            ok("Unauthorized binary correctly blocked")
 
         return True
 
@@ -579,17 +609,22 @@ def test_pytest_suites() -> bool:
     """Step 15: Run backend, repo-scanner, docker-tester pytest suites."""
     section("TEST 7 — Pytest unit suites")
     import subprocess
-    python = "/home/mldom/Documents/AgentCloud/agent/bin/python3"
+    python = sys.executable
+    root = str(Path(__file__).resolve().parents[1])
     suites = [
+        ("Backend unit tests", [python, "-m", "pytest",
+            "apps/backend/tests", "-v", "--tb=short", "-q"]),
         ("Repo-scanner unit tests", [python, "-m", "pytest",
             "services/repo-scanner/tests", "-v", "--tb=short", "-q"]),
         ("Docker-tester unit tests", [python, "-m", "pytest",
             "services/docker-tester/tests/unit", "-v", "--tb=short", "-q"]),
+        ("Docker-tester integration tests", [python, "-m", "pytest",
+            "services/docker-tester/tests/integration", "-v", "--tb=short", "-q"]),
     ]
     all_passed = True
     for name, cmd in suites:
         step("pytest", f"{name}…")
-        r = subprocess.run(cmd, cwd="/home/mldom/Documents/AgentCloud",
+        r = subprocess.run(cmd, cwd=root,
                            capture_output=True, text=True, timeout=120)
         print(r.stdout[-2000:] if len(r.stdout) > 2000 else r.stdout)
         if r.returncode != 0:

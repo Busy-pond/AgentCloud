@@ -1,99 +1,195 @@
-import requests
 import asyncio
+import logging
+import socket
 from typing import Any
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
+
+import requests
+import requests.packages.urllib3.util.connection as urllib3_cn
+
+
+def allowed_gai_family():
+    return socket.AF_INET
+urllib3_cn.allowed_gai_family = allowed_gai_family
+
 from config import settings
 from github_app import generate_app_jwt
 
-
-def _session() -> requests.Session:
-    # GitHub connectivity from this host is intermittent: fail fast and retry.
-    retry = Retry(
-        total=5,
-        connect=5,
-        read=2,
-        backoff_factor=0.5,
-        status_forcelist=(502, 503, 504),
-        allowed_methods=None,
-    )
-    s = requests.Session()
-    s.mount("https://", HTTPAdapter(max_retries=retry))
-    return s
+logger = logging.getLogger("agentcloud.backend.github")
 
 
-REQUEST_TIMEOUT = (5.0, 30.0)
+class GitHubError(RuntimeError):
+    """A GitHub API call failed. The message is safe to log (no tokens)."""
 
 
-async def get_installation_token(
-    installation_id: int,
-) -> dict:
-
-    jwt_token = generate_app_jwt()
-
-    url = (
-        f"{settings.GITHUB_API_URL}"
-        f"/app/installations/{installation_id}"
-        f"/access_tokens"
-    )
-
-    headers = {
-        "Authorization": f"Bearer {jwt_token}",
+def _headers(token: str, scheme: str = "Bearer") -> dict[str, str]:
+    return {
+        "Authorization": f"{scheme} {token}",
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": settings.GITHUB_API_VERSION,
     }
 
-    def _fetch():
-        res = _session().post(url, headers=headers, timeout=REQUEST_TIMEOUT)
-        res.raise_for_status()
-        return res.json()
 
+def _call(method: str, url: str, **kwargs: Any) -> requests.Response:
     try:
-        return await asyncio.to_thread(_fetch)
+        res = requests.request(method, url, timeout=30.0, **kwargs)
     except requests.RequestException as e:
-        print("GitHub installation token request failed:", e)
-        if hasattr(e, 'response') and e.response is not None:
-            print("Status:", e.response.status_code)
-            print("Response:", e.response.text)
-        raise e
+        raise GitHubError(f"GitHub request failed: {type(e).__name__}") from e
+    if res.status_code >= 400:
+        logger.warning("github api error", extra={"status": res.status_code, "path": url.split("github.com", 1)[-1]})
+        raise GitHubError(f"GitHub API returned {res.status_code} for {method} {url.split('?')[0]}")
+    return res
+
+
+# ---------------------------------------------------------------------------
+# App / installation auth
+# ---------------------------------------------------------------------------
+
+async def get_installation_token(
+    installation_id: int,
+) -> dict:
+    url = f"{settings.GITHUB_API_URL}/app/installations/{installation_id}/access_tokens"
+
+    def _fetch():
+        return _call("POST", url, headers=_headers(generate_app_jwt())).json()
+
+    return await asyncio.to_thread(_fetch)
 
 
 async def get_installation_repositories(
     installation_id: int,
 ) -> list:
-
-    token_data = await get_installation_token(
-        installation_id
-    )
-
-    access_token = token_data["token"]
-
-    url = (
-        f"{settings.GITHUB_API_URL}"
-        f"/installation/repositories"
-    )
-
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": settings.GITHUB_API_VERSION,
-    }
-
-    params = {
-        "per_page": 100,
-    }
+    access_token = (await get_installation_token(installation_id))["token"]
+    url = f"{settings.GITHUB_API_URL}/installation/repositories"
 
     def _fetch():
-        res = _session().get(url, headers=headers, params=params, timeout=REQUEST_TIMEOUT)
-        res.raise_for_status()
-        return res.json()
+        repos: list[dict] = []
+        for page in range(1, 11):
+            data = _call("GET", url, headers=_headers(access_token), params={"per_page": 100, "page": page}).json()
+            batch = data.get("repositories", [])
+            repos.extend(batch)
+            if len(batch) < 100:
+                break
+        return repos
 
-    try:
-        data = await asyncio.to_thread(_fetch)
-        return data.get("repositories", [])
-    except requests.RequestException as e:
-        print("GitHub repository request failed:", e)
-        if hasattr(e, 'response') and e.response is not None:
-            print("Status:", e.response.status_code)
-            print("Response:", e.response.text)
-        raise e
+    return await asyncio.to_thread(_fetch)
+
+
+async def get_installation_repository(installation_id: int, repository_id: int) -> dict | None:
+    repositories = await get_installation_repositories(installation_id)
+    return next((repo for repo in repositories if repo["id"] == repository_id), None)
+
+
+def format_repository(repo: dict) -> dict:
+    return {
+        "id": repo["id"],
+        "name": repo["name"],
+        "full_name": repo["full_name"],
+        "private": repo["private"],
+        "html_url": repo["html_url"],
+        "clone_url": repo["clone_url"],
+        "default_branch": repo.get("default_branch"),
+    }
+
+
+# ---------------------------------------------------------------------------
+# User authorization (OAuth during installation)
+# ---------------------------------------------------------------------------
+
+async def exchange_oauth_code(code: str) -> str:
+    """Exchange the ``code`` GitHub appends to the callback URL for a user access token."""
+
+    def _exchange():
+        res = _call(
+            "POST",
+            f"{settings.GITHUB_WEB_URL}/login/oauth/access_token",
+            headers={"Accept": "application/json"},
+            data={
+                "client_id": settings.GITHUB_CLIENT_ID,
+                "client_secret": settings.GITHUB_CLIENT_SECRET,
+                "code": code,
+            },
+        ).json()
+        if "access_token" not in res:
+            raise GitHubError(f"OAuth code exchange failed: {res.get('error', 'unknown_error')}")
+        return res["access_token"]
+
+    return await asyncio.to_thread(_exchange)
+
+
+async def get_authenticated_user(user_token: str) -> dict:
+    def _fetch():
+        return _call("GET", f"{settings.GITHUB_API_URL}/user", headers=_headers(user_token)).json()
+
+    return await asyncio.to_thread(_fetch)
+
+
+async def get_user_installation_ids(user_token: str) -> set[int]:
+    """Installations of *this* app the user can access (GET /user/installations)."""
+
+    def _fetch():
+        ids: set[int] = set()
+        for page in range(1, 11):
+            data = _call(
+                "GET",
+                f"{settings.GITHUB_API_URL}/user/installations",
+                headers=_headers(user_token),
+                params={"per_page": 100, "page": page},
+            ).json()
+            batch = data.get("installations", [])
+            ids.update(int(i["id"]) for i in batch)
+            if len(batch) < 100:
+                break
+        return ids
+
+    return await asyncio.to_thread(_fetch)
+
+
+# ---------------------------------------------------------------------------
+# Pull requests (optional "open-pr" feature)
+# ---------------------------------------------------------------------------
+
+async def open_pull_request(
+    installation_id: int,
+    full_name: str,
+    base_branch: str,
+    base_sha: str,
+    branch: str,
+    changes: list[dict],
+    title: str,
+    body: str,
+) -> dict:
+    """Commit ``changes`` ([{path, status, content}]) on ``branch`` via the Git Data API and open a PR.
+
+    Needs the GitHub App permissions contents:write and pull_requests:write.
+    """
+    token = (await get_installation_token(installation_id))["token"]
+    api = f"{settings.GITHUB_API_URL}/repos/{full_name}"
+
+    def _run():
+        h = _headers(token)
+        base_commit = _call("GET", f"{api}/git/commits/{base_sha}", headers=h).json()
+        tree = []
+        for change in changes:
+            entry = {"path": change["path"], "mode": "100644", "type": "blob"}
+            if change["status"] == "deleted":
+                entry["sha"] = None
+            else:
+                entry["content"] = change["content"]
+            tree.append(entry)
+        new_tree = _call("POST", f"{api}/git/trees", headers=h, json={"base_tree": base_commit["tree"]["sha"], "tree": tree}).json()
+        commit = _call(
+            "POST",
+            f"{api}/git/commits",
+            headers=h,
+            json={"message": title, "tree": new_tree["sha"], "parents": [base_sha]},
+        ).json()
+        _call("POST", f"{api}/git/refs", headers=h, json={"ref": f"refs/heads/{branch}", "sha": commit["sha"]})
+        pr = _call(
+            "POST",
+            f"{api}/pulls",
+            headers=h,
+            json={"title": title, "head": branch, "base": base_branch, "body": body},
+        ).json()
+        return {"number": pr["number"], "html_url": pr["html_url"], "branch": branch}
+
+    return await asyncio.to_thread(_run)

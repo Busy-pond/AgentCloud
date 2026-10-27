@@ -22,6 +22,7 @@ if str(backend_dir) not in sys.path:
 try:
     from apps.backend.config import settings
     from apps.backend.db.base import Base
+    from apps.backend.models.deployment import Deployment, DeploymentEvent, RemediationAttempt
     from apps.backend.models.github_connection import GitHubConnection
     from apps.backend.models.project import Project
     from apps.backend.models.repository import Repository
@@ -29,6 +30,7 @@ try:
 except ImportError:
     from config import settings
     from db.base import Base
+    from models.deployment import Deployment, DeploymentEvent, RemediationAttempt
     from models.github_connection import GitHubConnection
     from models.project import Project
     from models.repository import Repository

@@ -1,0 +1,43 @@
+# Traefik dynamic config for the AgentCloud platform itself (file provider, Go-templated).
+# User apps are NOT here: Traefik polls docker-tester's /traefik/dynamic for those, so
+# Traefik never needs the Docker socket.
+http:
+  routers:
+    platform-api:
+      rule: 'Host(`{{ env "PLATFORM_DOMAIN" }}`) && PathPrefix(`/api`)'
+      entryPoints: [websecure]
+      service: backend
+      middlewares: [strip-api, security-headers]
+      priority: 100
+      tls:
+        certResolver: le
+    platform-frontend:
+      rule: 'Host(`{{ env "PLATFORM_DOMAIN" }}`)'
+      entryPoints: [websecure]
+      service: frontend
+      middlewares: [security-headers]
+      priority: 10
+      tls:
+        certResolver: le
+
+  middlewares:
+    strip-api:
+      stripPrefix:
+        prefixes: ["/api"]
+    security-headers:
+      headers:
+        stsSeconds: 31536000
+        stsIncludeSubdomains: true
+        contentTypeNosniff: true
+        referrerPolicy: strict-origin-when-cross-origin
+        customFrameOptionsValue: SAMEORIGIN
+
+  services:
+    backend:
+      loadBalancer:
+        servers:
+          - url: http://backend:8000
+    frontend:
+      loadBalancer:
+        servers:
+          - url: http://frontend:8501

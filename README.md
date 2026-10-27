@@ -19,7 +19,7 @@ graph TD
 ## System Components
 
 | Component | Path | Description |
-|-----------|------|-------------|
+| ----------- | ------ | ------------- |
 | **Backend API** | `apps/backend/` | FastAPI backend orchestrating sandboxes, GitHub apps, repository analysis, database/auth, and AI remediation pipelines. |
 | **Web App (Next.js)** | `apps/web/` | Modern Next.js 15 dashboard for managing projects, repositories, deployment pipelines, and settings. |
 | **Streamlit Dashboard** | `apps/frontend/` | Interactive Streamlit analytics UI for live sandbox telemetry, metrics, log streaming, and manual test execution. |
@@ -34,23 +34,28 @@ graph TD
 Explore the guides, architecture specifications, API references, and subsystem READMEs across the repository:
 
 ### 🏛️ Architecture & System Design
+
 - [Architecture Overview](docs/architecture/overview.md) — Multi-service architecture, isolation design, and data flow.
 - [System Architecture Diagram](docs/architecture/diagram.md) — End-to-end Mermaid diagram of the 4-phase execution lifecycle.
 - [Project Implementation Status](docs/IMPLEMENTATION_STATUS.md) — Comprehensive status of all components and roadmap features.
 - [Remediation Architecture & Plan](PHASE2_REMEDIATION_PLAN.md) — Remediation agent technical spec, tool definitions, and design.
 
 ### 🔌 API & Integration Reference
+
 - [API Reference Guide](docs/api/README.md) — Complete endpoint reference for Authentication, Users, Projects, Repositories, Sandboxes, and AI Remediation.
 - [GitHub Integration & Team Rules](docs/github_rules.md) — Daily git workflow, branching guidelines, commit rules, and PR standards.
 
 ### 🚀 Core Platform Features
+
 - [Deployment Orchestration & Integration Guide](docs/features/orchestration.md) — Member 4 background workflow engine connecting analyzer, sandbox, agent remediation, Docker tester, pre-deployment gates, and SSE streaming.
 - [Backend Pipeline & Remediation](docs/features/backend_pipeline.md) — Multi-stage analysis and AI remediation pipeline guide with testing commands.
 - [Sandbox Environment Guide](docs/features/sandbox.md) — Guide to building and executing isolated Docker sandboxes.
 - [Sandbox Dependency Provisioning Strategy](docs/sandbox_dependencies_strategy.md) — Architectural decision record on dynamic loading vs pre-baked containers.
 - [Automated Testing Guide](docs/features/testing.md) — Discovering and running the test suite via the centralized runner script.
+- [Product Verification Plan](docs/PRODUCT_VERIFICATION_PLAN.md) — Comprehensive quality assurance criteria, OCC verification, and subsystem test matrices.
 
 ### 📦 Subsystem Documentation
+
 - [Backend Service (`apps/backend`)](apps/backend/README.md) — FastAPI control plane, database schema, Alembic migrations, and route handlers.
 - [Web Application (`apps/web`)](apps/web/README.md) — Next.js 15 web app, project dashboard, creation wizard, and settings.
 - [Frontend Analytics Console (`apps/frontend`)](apps/frontend/README.md) — Streamlit telemetry cockpit, auto-service starter, and live log viewer.
@@ -65,6 +70,7 @@ Explore the guides, architecture specifications, API references, and subsystem R
 To maintain code quality and prevent merge conflicts across the team, all contributors must strictly adhere to the following Git workflow.
 
 > [!IMPORTANT]
+>
 > - **Never commit or push directly to `main`.**
 > - **Always work on your dedicated personal or feature branch.**
 > - **Never merge your branch into `main` directly.** Pull Requests are reviewed and merged exclusively by repository maintainers (**Rinav / Rohan**).
@@ -83,6 +89,7 @@ graph LR
 ### Daily Git Checklist & Commands
 
 #### 1. Start-of-Day: Sync with `main`
+
 Always pull the latest changes before starting work:
 
 ```bash
@@ -99,6 +106,7 @@ git merge origin/main
 ```
 
 #### 2. Check Working State
+
 Confirm your current branch and active edits:
 
 ```bash
@@ -107,46 +115,181 @@ git branch
 ```
 
 #### 3. Stage and Commit Changes
+
 Make concise, meaningful commit messages:
 
 ```bash
-# Stage modified and new files
-git add .
-
-# Commit with a descriptive message
-git commit -m "feat: add user authentication router and schemas"
+cd /workspace
+git clone https://github.com/<owner>/<repo>.git
 ```
 
-#### 4. Push to GitHub
+### Step C: Run the Analyzer
 
-**For a brand-new branch (first push):**
+Run the analyzer against the cloned repository:
+
 ```bash
-git push -u origin <your-branch-name>
+python -m analyzer.repository_analyzer /workspace/<repo-name>
 ```
 
-**For subsequent pushes on existing branches:**
+To export the analysis output to a JSON file:
+
 ```bash
-git push
+python -m analyzer.repository_analyzer /workspace/<repo-name> > /workspace/analysis.json
+cat /workspace/analysis.json
 ```
-
-#### 5. Open a Pull Request (PR)
-1. Go to GitHub and open a **Pull Request** targeting `main` from your branch.
-2. Fill out the PR summary with changes made, issues solved, and test verification.
-3. Request review from maintainers (**Rinav** or **Rohan**).
 
 ---
 
-### Essential Git Quick Reference
+## 4. Programmatic Execution via `SandboxManager`
 
-| Command | Purpose |
-|---------|---------|
-| `git status` | Inspect active branch and uncommitted modifications |
-| `git branch` | List local branches and identify current active branch |
-| `git fetch origin` | Download recent remote commits without touching local files |
-| `git pull origin <branch>` | Pull and integrate remote updates into your branch |
-| `git merge origin/main` | Rebase/merge latest `main` updates into your working branch |
-| `git add <file>` / `git add .` | Stage specific files or all changes for commit |
-| `git commit -m "<message>"` | Commit staged changes with a descriptive summary |
-| `git push -u origin <branch>` | Push branch to GitHub and set up remote tracking |
-| `git push` | Push committed changes to tracking remote branch |
-| `git stash` / `git stash pop` | Temporarily shelve uncommitted work to pull or switch branches |
+You can execute commands inside an active sandbox container directly from Python code:
+
+```python
+from sandbox import SandboxManager
+from sandbox.config import SandboxConfig
+
+config = SandboxConfig(base_image="agentcloud-analyzer-sandbox")
+manager = SandboxManager(default_config=config)
+
+sandbox_id = manager.create_sandbox()
+
+try:
+    # Clone repository
+    manager.execute_in_sandbox(
+        sandbox_id,
+        command=["git", "clone", "https://github.com/a34656/Sentinel.git", "/workspace/Sentinel"]
+    )
+
+    # Run analysis
+    result = manager.execute_in_sandbox(
+        sandbox_id,
+        command=["python", "-m", "analyzer.repository_analyzer", "/workspace/Sentinel"]
+    )
+    print(result.stdout)
+
+    manager.destroy_sandbox(sandbox_id)
+```
+
+---
+
+# Recent Architecture Updates (Phases 1-3)
+
+We have significantly upgraded the backend architecture to support automated AI remediation.
+
+### Phase 1: Isolated Sandbox Cloning
+
+Repository cloning now occurs **entirely inside the sandbox container** to ensure host security.
+
+- Implemented in `apps/backend/sandbox_cloner.py`
+- Uses `agentcloud-analyzer-sandbox:latest` to run `git clone`.
+
+### Phase 2: Deployment Readiness Analyzer
+
+The analyzer has been upgraded to a **Deep Inspection Engine** that detects:
+
+- Application frameworks and entry points
+- Infrastructure definitions (Dockerfiles, compose, nginx)
+- Database configurations
+- Missing environment variables and secrets
+- Outputs deterministic `DeploymentReadinessAnalysis` payloads.
+
+### Phase 3: Sandboxed AI Remediation Agent
+
+Added a new AI Agent (`services/repo-scanner/agent/remediation_agent.py`) powered by Google Gemini.
+
+- Receives issues from Phase 2 (e.g., "Missing Dockerfile").
+- Uses highly restricted `SandboxTools` to execute commands inside the sandbox (e.g. `write_file`, `git_diff`).
+- Runs as a background background task in FastAPI (`apps/backend/remediation_routes.py`).
+
+## How to Test the Full Backend Pipeline
+
+1. **Start the API Server**:
+
+   ```powershell
+   cd C:\Users\KIIT0001\AgentCloud\apps\backend
+   uvicorn main:app --reload --port 8000
+   ```
+
+2. **Trigger the Remediation Pipeline** (Simulated issue):
+
+   ```powershell
+   Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test" -Method Post -ContentType "application/json" -Body '{
+       "sandbox_id": "analyzer-test",
+       "issues": [{"id": "DOCKERFILE_MISSING", "severity": "error", "deployment_blocking": true, "component": "backend", "message": "Missing Dockerfile", "resolution": {"type": "auto_generate", "agent_allowed": true, "target_path": "Dockerfile"}}],
+       "analysis": {"repository_name": "ui-navigator", "repository_type": "single_project", "application_type": "frontend", "confidence": 0.95, "components": [], "primary_component": "frontend", "environment": {"has_env_file": false, "has_env_example": false, "required_variables": [], "missing_secrets": []}, "readiness": {"deployment_ready": false, "status": "blocked", "blocking_count": 1, "warning_count": 0, "issues": []}}
+   }'
+   ```
+
+3. **Check the Status**:
+
+   ```powershell
+   Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test/status" -Method Get
+   ```
+
+4. **View the Result and Tool Actions**:
+
+   ```powershell
+   Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test/result" -Method Get
+   ```
+
+5. **View the Detailed Git Diff (Phase 4 UI)**:
+
+   ```powershell
+   Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test/changes" -Method Get
+   ```
+
+---
+
+## Inspecting the Sandbox Environment (Interactive)
+
+You can manually enter the running sandbox container to inspect the filesystem, run git commands, or verify the agent's work.
+
+```powershell
+# Shell into the running container (replace with your container ID)
+docker exec -it d087bf25e3fb407206dcc8d3efde4abbd7dc9a2a53a5b1ca88eff662587f8230 /bin/sh
+
+# Once inside the container, you can navigate and inspect repositories:
+git clone https://github.com/a34656/ui-navigator.git
+rm -rf repository && mv ui-navigator repository
+cd repository
+git status
+cat Dockerfile
+```
+
+---
+
+## Running the Automated Test Suite
+
+We have a centralized bash script that automatically discovers and runs all 20 test files across the 5 test suites in the monorepo. It automatically resolves the correct Python environment.
+
+**Usage (from Git Bash or WSL):**
+
+```bash
+# Run all test suites
+bash scripts/run_all_tests.sh
+
+# Skip integration tests (faster)
+bash scripts/run_all_tests.sh --unit
+
+# Enable verbose pytest output
+bash scripts/run_all_tests.sh --verbose
+
+# Stop immediately on the first test failure
+bash scripts/run_all_tests.sh --failfast
+```
+
+---
+
+## FAQ: Updating the Sandbox Image
+
+**Q: Will the changes I make in the repo analyzer (`services/repo-scanner/analyzer`) or the agent (`services/repo-scanner/agent`) automatically be included in the sandbox?**
+
+**A: Yes, but you must rebuild the Docker image!**
+Whenever you modify python files in `services/repo-scanner`, those changes are copied into the sandbox image *during the Docker build process*.
+
+Run this from the project root to bake your new code into the image:
+
+```powershell
+cd C:\Users\KIIT0001\AgentCloud
+docker build -f Dockerfile.sandbox -t agentcloud-analyzer-sandbox .
+```

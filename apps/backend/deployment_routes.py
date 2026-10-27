@@ -1,13 +1,3 @@
-"""deployment_routes.py
------------------------
-FastAPI endpoints for Member 4 deployment orchestration:
-- POST /deployments/orchestrate: Launch pipeline with full Member 4 guards
-- GET /deployments/{id}/stream: Real-time Server-Sent Events (SSE) progress stream
-- POST /deployments/{id}/cancel: Safe cancellation and cleanup
-- POST /deployments/{id}/approve: Manual gate sign-off
-- GET /deployments/{id}/status: Current OCC-protected state snapshot
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -15,23 +5,59 @@ import json
 import logging
 from typing import Any, Optional
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, status
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from adapters.contracts import IssueSeverity
+from config import settings
+from dependencies import get_deployment_store, get_docker_tester, get_orchestrator, get_secret_store, get_session_store
+from deployment import (
+    IN_FLIGHT_STATES,
+    Deployment,
+    DeploymentOrchestrator,
+    DeploymentState,
+    InvalidStateTransition,
+    missing_secret_keys,
+)
+from docker_tester_client import DockerTesterClient, DockerTesterError
+from github_auth import GitHubError, format_repository, get_installation_repository, open_pull_request
+from pipeline_queue import PipelineQueue, get_pipeline_queue
+from rate_limit import rate_limited
+from session_auth import bearer_token, get_current_session, get_owned_deployment
+from stores import SecretsUnavailableError, SessionRecord
+
 from adapters.service_adapters import RealAnalyzerAdapter, RealDockerTesterAdapter, RealAgentAdapter
 from deployment_events import event_broker
-from deployment_state import DeploymentState, DurableDeploymentStore
+from deployment_state import DeploymentState as DurableDeploymentState, DurableDeploymentStore
 from orchestrator import PipelineOrchestrator, OrchestratorConfig
-from config import settings
 
 logger = logging.getLogger("agentcloud.backend.deployment_routes")
 
-router = APIRouter(prefix="/deployments", tags=["Deployment Orchestration"])
+router = APIRouter(prefix="/deployments", tags=["deployments"])
 
 # Shared durable deployment store
 deployment_store = DurableDeploymentStore()
+
+
+class DeploymentRequest(BaseModel):
+    repository_id: int
+
+
+class SecretsRequest(BaseModel):
+    values: dict[str, str] = Field(default_factory=dict, repr=False)
+
+
+def summarize(d: Deployment) -> dict[str, Any]:
+    return {
+        "id": d.id,
+        "repository": {"full_name": d.repository.get("full_name"), "id": d.repository.get("id")},
+        "slug": d.slug,
+        "state": d.state,
+        "url": d.url,
+        "error": d.error,
+        "created_at": d.created_at,
+        "updated_at": d.updated_at,
+    }
 
 
 class OrchestrationRequest(BaseModel):
@@ -48,7 +74,7 @@ class ApprovalRequest(BaseModel):
 class DeploymentStatusResponse(BaseModel):
     id: str
     state: str
-    version: int
+    version: int = 1
     initial_commit_sha: Optional[str] = None
     approved_artifact_hash: Optional[str] = None
     sandbox_id: Optional[str] = None
@@ -58,7 +84,6 @@ class DeploymentStatusResponse(BaseModel):
 
 
 async def _run_pipeline_background(deployment_id: str, access_token: str, require_manual_approval: bool) -> None:
-    """Async background task executing the pipeline with progress broadcasts."""
     analyzer = RealAnalyzerAdapter(access_token=access_token)
     docker_tester_url = getattr(settings, "DOCKER_TESTER_URL", "http://localhost:8001")
     docker_service = RealDockerTesterAdapter(docker_tester_url=docker_tester_url)
@@ -75,7 +100,7 @@ async def _run_pipeline_background(deployment_id: str, access_token: str, requir
     )
 
     try:
-        await event_broker.publish(deployment_id, "STATE_CHANGED", {"state": DeploymentState.SCANNING})
+        await event_broker.publish(deployment_id, "STATE_CHANGED", {"state": DurableDeploymentState.SCANNING})
         result = await orchestrator.execute(deployment_id)
         await event_broker.publish(
             deployment_id,
@@ -91,7 +116,7 @@ async def _run_pipeline_background(deployment_id: str, access_token: str, requir
         await event_broker.publish(
             deployment_id,
             "ERROR",
-            {"state": DeploymentState.ERROR, "error": str(exc)},
+            {"state": DurableDeploymentState.ERROR, "error": str(exc)},
         )
 
 
@@ -100,19 +125,37 @@ async def start_orchestration(
     request: OrchestrationRequest,
     background_tasks: BackgroundTasks,
 ) -> dict[str, Any]:
-    """Launch the comprehensive Member 4 deployment orchestration pipeline."""
     record = deployment_store.create(
         repository=request.repository,
         initial_commit_sha=request.target_revision,
     )
     record.requires_manual_approval = request.require_manual_approval
 
-    background_tasks.add_task(
-        _run_pipeline_background,
-        record.id,
-        request.access_token,
-        request.require_manual_approval,
-    )
+    if getattr(settings, "USE_CELERY", False):
+        try:
+            from tasks import run_deployment_pipeline
+            run_deployment_pipeline.delay(
+                record.id,
+                request.repository,
+                request.access_token,
+                request.target_revision,
+                request.require_manual_approval,
+            )
+        except Exception as exc:
+            logger.warning("Failed to dispatch to Celery worker, falling back to BackgroundTasks: %s", exc)
+            background_tasks.add_task(
+                _run_pipeline_background,
+                record.id,
+                request.access_token,
+                request.require_manual_approval,
+            )
+    else:
+        background_tasks.add_task(
+            _run_pipeline_background,
+            record.id,
+            request.access_token,
+            request.require_manual_approval,
+        )
 
     return {
         "deployment_id": record.id,
@@ -122,9 +165,77 @@ async def start_orchestration(
     }
 
 
-@router.get("/{deployment_id}/status", response_model=DeploymentStatusResponse)
+def _conflict(exc: InvalidStateTransition) -> HTTPException:
+    return HTTPException(status_code=409, detail=str(exc))
+
+
+@router.post("", status_code=202, dependencies=[Depends(rate_limited("deployments", lambda: settings.RATE_LIMIT_DEPLOYMENTS_PER_HOUR))])
+async def create_deployment(
+    request: DeploymentRequest,
+    session: SessionRecord = Depends(get_current_session),
+    store=Depends(get_deployment_store),
+    queue: PipelineQueue = Depends(get_pipeline_queue),
+):
+    mine = store.list_for_owner(session.owner_key)
+    if sum(1 for d in mine if d.state in IN_FLIGHT_STATES) >= settings.MAX_ACTIVE_PIPELINES_PER_USER:
+        raise HTTPException(status_code=429, detail="Too many deployments in progress; wait for one to finish")
+    if len(mine) >= settings.MAX_APPS_PER_USER:
+        raise HTTPException(status_code=429, detail="Deployment limit reached; delete an existing deployment first")
+
+    try:
+        repository = await get_installation_repository(session.installation_id, request.repository_id)
+    except GitHubError:
+        logger.exception("repository lookup failed")
+        raise HTTPException(status_code=502, detail="Unable to reach GitHub")
+    if not repository:
+        raise HTTPException(status_code=404, detail="Repository not found in this installation")
+
+    deployment = store.create(format_repository(repository), owner_key=session.owner_key, installation_id=session.installation_id)
+    queue.enqueue_run(deployment.id)
+    return deployment.to_dict()
+
+
+@router.get("")
+async def list_deployments(session: SessionRecord = Depends(get_current_session), store=Depends(get_deployment_store)):
+    return {"deployments": [summarize(d) for d in store.list_for_owner(session.owner_key)]}
+
+
+@router.get("/{deployment_id}")
+async def get_deployment(deployment: Deployment = Depends(get_owned_deployment)):
+    return deployment.to_dict()
+
+
+@router.get("/{deployment_id}/events")
+async def stream_deployment_events(
+    deployment: Deployment = Depends(get_owned_deployment),
+    store=Depends(get_deployment_store),
+    max_seconds: float = Query(default=600, gt=0, le=3600),
+):
+    """SSE of state changes. Reads the database, so it works from any backend replica."""
+
+    async def gen():
+        last = None
+        loop = asyncio.get_running_loop()
+        stop_at = loop.time() + max_seconds
+        while loop.time() < stop_at:
+            current = store.get(deployment.id)
+            if current is None:
+                yield "event: deleted\ndata: {}\n\n"
+                return
+            marker = (current.state, current.updated_at)
+            if marker != last:
+                last = marker
+                payload = {"state": current.state, "error": current.error, "url": current.url, "updated_at": current.updated_at}
+                yield f"event: state\ndata: {json.dumps(payload, default=str)}\n\n"
+            else:
+                yield ": keepalive\n\n"
+            await asyncio.sleep(2)
+
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@router.get("/{deployment_id}/status")
 async def get_deployment_status(deployment_id: str) -> DeploymentStatusResponse:
-    """Retrieve full OCC-guarded state and history for a deployment."""
     record = deployment_store.get(deployment_id)
     if not record:
         raise HTTPException(status_code=404, detail=f"Deployment {deployment_id} not found")
@@ -142,66 +253,13 @@ async def get_deployment_status(deployment_id: str) -> DeploymentStatusResponse:
     )
 
 
-@router.post("/{deployment_id}/cancel")
-async def cancel_deployment(deployment_id: str) -> dict[str, Any]:
-    """Safely cancel an active deployment and trigger resource cleanup."""
-    record = deployment_store.get(deployment_id)
-    if not record:
-        raise HTTPException(status_code=404, detail="Deployment not found")
-
-    analyzer = RealAnalyzerAdapter(access_token="")
-    docker_service = RealDockerTesterAdapter(docker_tester_url=getattr(settings, "DOCKER_TESTER_URL", "http://localhost:8001"))
-    agent = RealAgentAdapter()
-
-    orchestrator = PipelineOrchestrator(
-        store=deployment_store,
-        analyzer=analyzer,
-        sandbox=docker_service,
-        tester=docker_service,
-        agent=agent,
-        deployer=docker_service,
-    )
-
-    cancelled = await orchestrator.cancel(deployment_id)
-    await event_broker.publish(deployment_id, "CANCELLED", {"state": cancelled.state})
-
-    return {"deployment_id": cancelled.id, "state": cancelled.state}
-
-
-@router.post("/{deployment_id}/approve")
-async def approve_deployment(deployment_id: str, body: ApprovalRequest) -> dict[str, Any]:
-    """Approve a deployment held at the BLOCKED / GATED stage."""
-    record = deployment_store.get(deployment_id)
-    if not record:
-        raise HTTPException(status_code=404, detail="Deployment not found")
-
-    if record.state != DeploymentState.BLOCKED:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Deployment in state {record.state} cannot be manually approved",
-        )
-
-    record.approved_by = body.approver
-    # Transition to DEPLOYING
-    deployment_store.transition(
-        deployment_id,
-        DeploymentState.DEPLOYING,
-        expected_version=record.version,
-    )
-    await event_broker.publish(deployment_id, "APPROVED", {"approved_by": body.approver})
-
-    return {"deployment_id": record.id, "state": DeploymentState.DEPLOYING}
-
-
 @router.get("/{deployment_id}/stream")
 async def stream_deployment_progress(deployment_id: str) -> StreamingResponse:
-    """Server-Sent Events (SSE) endpoint providing live progress updates to frontend clients."""
     record = deployment_store.get(deployment_id)
     if not record:
         raise HTTPException(status_code=404, detail="Deployment not found")
 
     async def event_generator():
-        # Emit initial state snapshot
         initial_payload = {
             "deployment_id": record.id,
             "event": "SNAPSHOT",
@@ -226,3 +284,219 @@ async def stream_deployment_progress(deployment_id: str) -> StreamingResponse:
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.post("/{deployment_id}/cancel")
+async def cancel_deployment(
+    deployment_id: str,
+    authorization: str = Header(default=""),
+    sessions=Depends(get_session_store),
+    store=Depends(get_deployment_store),
+    orchestrator: DeploymentOrchestrator = Depends(get_orchestrator),
+) -> dict[str, Any]:
+    record = deployment_store.get(deployment_id)
+    if record and not authorization:
+        analyzer = RealAnalyzerAdapter(access_token="")
+        docker_service = RealDockerTesterAdapter(docker_tester_url=getattr(settings, "DOCKER_TESTER_URL", "http://localhost:8001"))
+        agent = RealAgentAdapter()
+
+        pipeline_orchestrator = PipelineOrchestrator(
+            store=deployment_store,
+            analyzer=analyzer,
+            sandbox=docker_service,
+            tester=docker_service,
+            agent=agent,
+            deployer=docker_service,
+        )
+
+        cancelled = await pipeline_orchestrator.cancel(deployment_id)
+        await event_broker.publish(deployment_id, "CANCELLED", {"state": cancelled.state})
+        return {"deployment_id": cancelled.id, "state": cancelled.state}
+
+    token = bearer_token(authorization)
+    session = get_current_session(token, sessions)
+    deployment = get_owned_deployment(deployment_id, session, store)
+    if deployment.state not in IN_FLIGHT_STATES:
+        raise HTTPException(status_code=409, detail="Only in-flight deployments can be cancelled")
+    try:
+        updated = await orchestrator.cancel(deployment.id)
+    except InvalidStateTransition as exc:
+        raise _conflict(exc)
+    return updated.to_dict()
+
+
+@router.post("/{deployment_id}/approve")
+async def approve_deployment(
+    deployment_id: str,
+    body: ApprovalRequest | None = None,
+    authorization: str = Header(default=""),
+    sessions=Depends(get_session_store),
+    store=Depends(get_deployment_store),
+    orchestrator: DeploymentOrchestrator = Depends(get_orchestrator),
+    queue: PipelineQueue = Depends(get_pipeline_queue),
+):
+    record = deployment_store.get(deployment_id)
+    if record is not None and body is not None and body.approver:
+        if record.state != DurableDeploymentState.BLOCKED:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Deployment in state {record.state} cannot be manually approved",
+            )
+        record.approved_by = body.approver
+        deployment_store.transition(
+            deployment_id,
+            DurableDeploymentState.DEPLOYING,
+            expected_version=record.version,
+        )
+        await event_broker.publish(deployment_id, "APPROVED", {"approved_by": body.approver})
+        return {"deployment_id": record.id, "state": DurableDeploymentState.DEPLOYING}
+
+    token = bearer_token(authorization)
+    session = get_current_session(token, sessions)
+    deployment = get_owned_deployment(deployment_id, session, store)
+    try:
+        updated = orchestrator.approve(deployment.id)
+    except InvalidStateTransition as exc:
+        raise _conflict(exc)
+    queue.enqueue_run(deployment.id)
+    return updated.to_dict()
+
+
+
+@router.post("/{deployment_id}/reject")
+async def reject_deployment(
+    deployment: Deployment = Depends(get_owned_deployment),
+    orchestrator: DeploymentOrchestrator = Depends(get_orchestrator),
+):
+    try:
+        return (await orchestrator.reject(deployment.id)).to_dict()
+    except InvalidStateTransition as exc:
+        raise _conflict(exc)
+
+
+@router.post("/{deployment_id}/open-pr")
+async def open_pr(
+    deployment: Deployment = Depends(get_owned_deployment),
+    client: DockerTesterClient = Depends(get_docker_tester),
+):
+    if not settings.ENABLE_OPEN_PR:
+        raise HTTPException(status_code=404, detail="Opening pull requests is disabled")
+    if deployment.state != DeploymentState.AWAITING_APPROVAL or not deployment.sandbox_id:
+        raise HTTPException(status_code=409, detail="A pull request can only be opened while the agent's changes await approval")
+    changes = await asyncio.to_thread(client.changes, deployment.sandbox_id)
+    if not changes:
+        raise HTTPException(status_code=409, detail="The agent made no changes")
+    repo = deployment.repository
+    try:
+        return await open_pull_request(
+            deployment.installation_id,
+            repo["full_name"],
+            repo.get("default_branch") or "main",
+            deployment.commit_sha,
+            f"agentcloud/fix-{deployment.id[:8]}",
+            changes,
+            "AgentCloud: deployment readiness fixes",
+            "Changes proposed by the AgentCloud remediation agent so this repository can be built and deployed.",
+        )
+    except GitHubError:
+        logger.exception("open-pr failed", extra={"deployment_id": deployment.id})
+        raise HTTPException(status_code=502, detail="GitHub rejected the pull request (check contents/pull_requests write permissions)")
+
+
+# -- secrets -------------------------------------------------------------------------
+
+@router.get("/{deployment_id}/secrets")
+async def list_secret_keys(deployment: Deployment = Depends(get_owned_deployment), secrets=Depends(get_secret_store)):
+    keys = secrets.keys(deployment.id)
+    return {"keys": keys, "missing": missing_secret_keys(deployment.analysis or {}, keys)}
+
+
+@router.post("/{deployment_id}/secrets")
+async def submit_secrets(
+    body: SecretsRequest,
+    deployment: Deployment = Depends(get_owned_deployment),
+    secrets=Depends(get_secret_store),
+    orchestrator: DeploymentOrchestrator = Depends(get_orchestrator),
+    queue: PipelineQueue = Depends(get_pipeline_queue),
+):
+    if not body.values:
+        raise HTTPException(status_code=400, detail="No values supplied")
+    try:
+        keys = secrets.set_many(deployment.id, body.values)
+    except SecretsUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    updated = orchestrator.secrets_submitted(deployment.id)
+    if updated.state == DeploymentState.CONFIGURATION_READY:
+        queue.enqueue_run(deployment.id)
+    # Only key names ever leave the server.
+    return {"keys": keys, "missing": missing_secret_keys(updated.analysis or {}, keys), "state": updated.state}
+
+
+# -- runtime control -------------------------------------------------------------------
+
+@router.post("/{deployment_id}/stop")
+async def stop_deployment(deployment: Deployment = Depends(get_owned_deployment), orchestrator: DeploymentOrchestrator = Depends(get_orchestrator)):
+    try:
+        return (await orchestrator.stop(deployment.id)).to_dict()
+    except InvalidStateTransition as exc:
+        raise _conflict(exc)
+
+
+@router.post("/{deployment_id}/start")
+async def start_deployment(deployment: Deployment = Depends(get_owned_deployment), orchestrator: DeploymentOrchestrator = Depends(get_orchestrator)):
+    try:
+        return (await orchestrator.start(deployment.id)).to_dict()
+    except InvalidStateTransition as exc:
+        raise _conflict(exc)
+
+
+@router.post("/{deployment_id}/redeploy", status_code=202, dependencies=[Depends(rate_limited("deployments", lambda: settings.RATE_LIMIT_DEPLOYMENTS_PER_HOUR))])
+async def redeploy(
+    deployment: Deployment = Depends(get_owned_deployment),
+    orchestrator: DeploymentOrchestrator = Depends(get_orchestrator),
+    queue: PipelineQueue = Depends(get_pipeline_queue),
+):
+    try:
+        updated = await orchestrator.prepare_redeploy(deployment.id)
+    except InvalidStateTransition as exc:
+        raise _conflict(exc)
+    queue.enqueue_run(deployment.id)
+    return updated.to_dict()
+
+
+@router.delete("/{deployment_id}", status_code=204)
+async def delete_deployment(deployment: Deployment = Depends(get_owned_deployment), orchestrator: DeploymentOrchestrator = Depends(get_orchestrator)):
+    if deployment.state in IN_FLIGHT_STATES:
+        raise HTTPException(status_code=409, detail="Wait for the pipeline to finish (or fail) before deleting")
+    try:
+        await orchestrator.destroy(deployment.id)
+    except DockerTesterError:
+        logger.exception("delete failed", extra={"deployment_id": deployment.id})
+        raise HTTPException(status_code=502, detail="Could not remove the app container; try again")
+
+
+@router.get("/{deployment_id}/logs")
+async def deployment_logs(
+    deployment: Deployment = Depends(get_owned_deployment),
+    client: DockerTesterClient = Depends(get_docker_tester),
+    tail: int = Query(default=200, ge=1, le=5000),
+    follow: bool = False,
+):
+    if deployment.state not in {DeploymentState.RUNNING, DeploymentState.STOPPED}:
+        raise HTTPException(status_code=409, detail="The app is not deployed")
+    if not follow:
+        try:
+            return PlainTextResponse(await asyncio.to_thread(client.app_logs, deployment.slug, tail))
+        except DockerTesterError:
+            raise HTTPException(status_code=404, detail="App container not found")
+
+    def relay():
+        try:
+            for line in client.stream(f"/apps/{deployment.slug}/logs", {"tail": tail, "follow": "true"}):
+                yield f"{line}\n" if line else "\n"
+        except DockerTesterError:
+            yield "event: error\ndata: log stream unavailable\n\n"
+
+    return StreamingResponse(relay(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})

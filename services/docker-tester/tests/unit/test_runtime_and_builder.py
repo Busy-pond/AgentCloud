@@ -1,0 +1,215 @@
+import time
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+from app_runtime import AppDeployer, AppRuntimeConfig, AppTester, reconcile_orphans, validate_env, validate_slug
+from builder import BuildRequestError, ImageBuilder
+from sandbox.observability.store import ObservabilityStore
+from settings import TesterSettings
+
+SETTINGS = TesterSettings(
+    apps_domain="apps.example.com", apps_entrypoint="websecure", apps_cert_resolver="le",
+    apps_scheme="https", test_timeout_seconds=3, build_timeout_seconds=2,
+)
+
+
+# -- runtime config -----------------------------------------------------------
+
+def test_app_runtime_config_hardening():
+    kwargs = AppRuntimeConfig.from_settings(SETTINGS).container_kwargs()
+    assert kwargs["security_opt"] == ["no-new-privileges:true"]
+    assert kwargs["privileged"] is False
+    assert kwargs["cap_drop"] == ["ALL"]
+    assert kwargs["user"] == "10001:10001"
+    assert kwargs["restart_policy"] == {"Name": "unless-stopped"}
+    assert kwargs["mem_limit"] == 512 * 1024 * 1024
+    assert kwargs["pids_limit"] == 256
+    assert "restart_policy" not in AppRuntimeConfig(restart_policy="no").container_kwargs()
+
+
+def test_validation_helpers():
+    assert validate_slug("demo-abc123") == "demo-abc123"
+    for bad in ("Demo", "-x", "x-", "a" * 43, "a.b", ""):
+        with pytest.raises(ValueError):
+            validate_slug(bad)
+    with pytest.raises(ValueError):
+        validate_env({"BAD-KEY": "x"})
+
+
+# -- deploy -------------------------------------------------------------------
+
+def fake_container(name, labels, status="running"):
+    return SimpleNamespace(id=f"id-{name}", name=name, labels=labels, status=status, attrs={"Config": {"Image": "agentcloud/app-d1:abc"}}, remove=MagicMock())
+
+
+def test_deploy_runs_hardened_container_with_traefik_labels():
+    client = MagicMock()
+    client.containers.get.side_effect = Exception("missing")
+    client.containers.run.return_value = SimpleNamespace(id="cid")
+    deployer = AppDeployer(lambda: client, SETTINGS)
+
+    result = deployer.deploy(slug="demo-abc123", image="agentcloud/app-d1:abc", port=8000, env={"API_KEY": "v"}, deployment_id="d1")
+    assert result == {"url": "https://demo-abc123.apps.example.com", "container_id": "cid", "container_name": "app-demo-abc123", "port": 8000}
+
+    kwargs = client.containers.run.call_args.kwargs
+    assert kwargs["name"] == "app-demo-abc123"
+    assert kwargs["network"] == "agentcloud-apps"
+    assert kwargs["environment"] == {"API_KEY": "v"}
+    assert kwargs["security_opt"] == ["no-new-privileges:true"]
+    labels = kwargs["labels"]
+    assert labels["traefik.http.routers.app-demo-abc123.rule"] == "Host(`demo-abc123.apps.example.com`)"
+    assert labels["traefik.http.routers.app-demo-abc123.tls.certresolver"] == "le"
+    assert labels["traefik.http.services.app-demo-abc123.loadbalancer.server.port"] == "8000"
+    assert "volumes" not in kwargs  # never the Docker socket
+
+
+def test_traefik_dynamic_config_lists_running_apps_only():
+    client = MagicMock()
+    client.containers.list.return_value = [
+        fake_container("app-a", {"agentcloud.app.slug": "a", "agentcloud.app.port": "8000", "agentcloud.deployment.id": "d1"}),
+        fake_container("app-b", {"agentcloud.app.slug": "b", "agentcloud.app.port": "3000"}, status="exited"),
+    ]
+    config = AppDeployer(lambda: client, SETTINGS).traefik_dynamic_config()
+    assert list(config["http"]["routers"]) == ["app-a"]
+    assert config["http"]["routers"]["app-a"] == {
+        "rule": "Host(`a.apps.example.com`)", "service": "app-a", "entryPoints": ["websecure"], "tls": {"certResolver": "le"},
+    }
+    assert config["http"]["services"]["app-a"]["loadBalancer"]["servers"] == [{"url": "http://app-a:8000"}]
+
+
+def test_reconcile_removes_sandboxes_and_keeps_apps(tmp_path):
+    (tmp_path / "sbx-orphan").mkdir()
+    sandbox = fake_container("sbx-cnt-sbx-1", {"agentcloud.managed": "true", "agentcloud.sandbox.id": "sbx-1"})
+    test = fake_container("agc-test-1", {"agentcloud.managed": "true", "agentcloud.kind": "test"})
+    app = fake_container("app-a", {"agentcloud.managed": "true", "agentcloud.kind": "app"})
+    net = SimpleNamespace(name="sbx-net-sbx-1", remove=MagicMock())
+    client = MagicMock()
+    client.containers.list.side_effect = [[sandbox, test, app], [app]]
+    client.networks.list.return_value = [net]
+
+    report = reconcile_orphans(client, str(tmp_path))
+    assert report["removed_containers"] == ["sbx-cnt-sbx-1", "agc-test-1"]
+    assert report["adopted_apps"] == ["app-a"]
+    assert report["removed_workspaces"] == ["sbx-orphan"]
+    app.remove.assert_not_called()
+    net.remove.assert_called_once()
+
+
+# -- test runner -----------------------------------------------------------------
+
+class FakeContainer:
+    def __init__(self, name, statuses, attrs=None, logs=b"", exit_code=0):
+        self.name = name
+        self._statuses = list(statuses)
+        self.status = self._statuses[0]
+        self.attrs = attrs or {"State": {"ExitCode": exit_code}}
+        self._logs = logs
+        self.removed = False
+
+    def reload(self):
+        if len(self._statuses) > 1:
+            self._statuses.pop(0)
+        self.status = self._statuses[0]
+
+    def logs(self, **kwargs):
+        return self._logs
+
+    def remove(self, force=False):
+        self.removed = True
+
+    def kill(self):
+        pass
+
+
+def make_tester(app, probe):
+    client = MagicMock()
+    client.networks.create.return_value = SimpleNamespace(name="agc-test-x", remove=MagicMock())
+    client.containers.run.side_effect = [app, probe]
+    return AppTester(lambda: client, SETTINGS), client
+
+
+def test_app_test_passes_when_probe_gets_http_response(monkeypatch):
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    app = FakeContainer("agc-test-x", ["running"], attrs={"State": {}}, logs=b"Uvicorn running")
+    probe = FakeContainer("agc-probe-x", ["running", "exited"], logs=b'{"port": 8000, "status": 200}\n')
+    tester, client = make_tester(app, probe)
+
+    result = tester.run(image="agentcloud/app-d1:abc", env={"A": "b"}, port=8000, deployment_id="d1")
+    assert result["passed"] and result["port"] == 8000
+    assert "Uvicorn running" in result["logs"]
+    app_kwargs = client.containers.run.call_args_list[0].kwargs
+    assert app_kwargs["network"] == "agc-test-x"
+    assert "restart_policy" not in app_kwargs
+    assert client.networks.create.call_args.kwargs["internal"] is True
+    assert app.removed and probe.removed  # always destroyed
+
+
+def test_app_test_fails_fast_when_container_crashes(monkeypatch):
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    app = FakeContainer("agc-test-x", ["exited"], attrs={"State": {"ExitCode": 1}}, logs=b"Traceback: ImportError")
+    probe = FakeContainer("agc-probe-x", ["running"])
+    tester, _ = make_tester(app, probe)
+
+    result = tester.run(image="agentcloud/app-d1:abc")
+    assert result["passed"] is False
+    assert "exited with code 1" in result["failure_reason"]
+    assert "ImportError" in result["logs"]
+    assert app.removed and probe.removed
+
+
+# -- builder -----------------------------------------------------------------------
+
+def make_repo(tmp_path, dockerfile=True):
+    repo = tmp_path / "repository"
+    (repo / "api").mkdir(parents=True)
+    if dockerfile:
+        (repo / "api" / "Dockerfile").write_text("FROM python:3.11-slim\n")
+    return repo
+
+
+def test_build_streams_logs_into_observability_store(tmp_path):
+    store = ObservabilityStore()
+    client = MagicMock()
+    client.api.build.return_value = iter([{"stream": "Step 1/2 : FROM python\n"}, {"aux": {"ID": "sha256:abc"}}, {"stream": "Successfully built\n"}])
+    builder = ImageBuilder(lambda: client, SETTINGS, store)
+
+    result = builder.build(repo_root=make_repo(tmp_path), context="api", dockerfile="Dockerfile", tag="agentcloud/app-d1:abc", log_key="sbx-1")
+    assert result["success"] and result["image_id"] == "sha256:abc"
+    kwargs = client.api.build.call_args.kwargs
+    assert kwargs["dockerfile"] == "Dockerfile" and kwargs["path"].endswith("api")
+    assert kwargs["container_limits"]["memory"] == 2 * 1024 ** 3
+    assert [e.service for e in store.get_logs("sbx-1")] == ["build", "build"]
+
+
+def test_build_reports_errors_and_missing_dockerfile(tmp_path):
+    client = MagicMock()
+    client.api.build.return_value = iter([{"stream": "Step 1\n"}, {"error": "RUN pip install failed"}])
+    builder = ImageBuilder(lambda: client, SETTINGS)
+    repo = make_repo(tmp_path)
+    failed = builder.build(repo_root=repo, context="api", dockerfile="Dockerfile", tag="agentcloud/app-d1:abc", log_key="k")
+    assert failed["success"] is False and "pip install failed" in failed["failure_reason"]
+
+    missing = builder.build(repo_root=repo, context=".", dockerfile="Dockerfile", tag="agentcloud/app-d1:abc", log_key="k")
+    assert missing["success"] is False and "No Dockerfile" in missing["failure_reason"]
+
+
+def test_build_timeout_and_path_validation(tmp_path):
+    def slow(**kwargs):
+        time.sleep(5)
+        yield {"stream": "never"}
+
+    client = MagicMock()
+    client.api.build.side_effect = slow
+    builder = ImageBuilder(lambda: client, SETTINGS)
+    repo = make_repo(tmp_path)
+    started = time.monotonic()
+    result = builder.build(repo_root=repo, context="api", dockerfile="Dockerfile", tag="agentcloud/app-d1:abc", log_key="k")
+    assert result["success"] is False and "timeout" in result["failure_reason"]
+    assert time.monotonic() - started < 4.5
+
+    with pytest.raises(BuildRequestError):
+        builder.build(repo_root=repo, context="../..", dockerfile="Dockerfile", tag="agentcloud/app-d1:abc", log_key="k")
+    with pytest.raises(BuildRequestError):
+        builder.build(repo_root=repo, context="api", dockerfile="Dockerfile", tag="evil/image:latest", log_key="k")

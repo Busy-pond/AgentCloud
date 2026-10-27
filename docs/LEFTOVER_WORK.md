@@ -102,31 +102,23 @@ flowchart TD
 
 ### Domain 2: Backend Control Plane & Persistence (`apps/backend`)
 
-#### 2.1 Database Persistence for Deployments (Replace In-Memory Store)
+#### 2.1 Database Persistence for Deployments (Completed)
 - **Current State:**
-  - `apps/backend/deployment_state.py` defines `DurableDeploymentStore`, but it is backed by an in-memory dictionary: `self._deployments: dict[str, DeploymentRecord] = {}`.
-  - If the backend crashes or runs with multiple worker processes, deployment history and optimistic concurrency state are lost.
+  - SQLAlchemy 2.0 models implemented in [`apps/backend/models/deployment.py`](file:///home/appdev/AgentCloud/apps/backend/models/deployment.py):
+    - `Deployment`: `id`, `project_id`, `repository_id`, `repository_info`, `state`, `version`, `initial_commit_sha`, `approved_artifact_hash`, `workspace_snapshot_uri`, `scan_report`, `last_test_result`, `deployment_handle`, `sandbox_id`, `error`, `requires_manual_approval`, `approved_by`, `created_at`, `updated_at`.
+    - `RemediationAttempt`: `id`, `deployment_id`, `attempt_number`, `git_diff`, `files_modified`, `status`, `created_at`.
+    - `DeploymentEvent`: `id`, `deployment_id`, `state`, `version`, `event_type`, `payload`, `error`, `created_at`.
+  - Alembic migration generated in [`alembic/versions/001_initial_schema.py`](file:///home/appdev/AgentCloud/alembic/versions/001_initial_schema.py).
+  - Implemented `SqlAlchemyDeploymentStore` (async) and `SyncSqlAlchemyDeploymentStore` (sync) in [`apps/backend/deployment_db_store.py`](file:///home/appdev/AgentCloud/apps/backend/deployment_db_store.py) enforcing atomic SQL Optimistic Concurrency Control (OCC) version updates.
 - **Remaining Work:**
-  - Create SQLAlchemy 2.0 async models in `apps/backend/models/`:
-    - `DeploymentModel`: `id`, `project_id`, `repository_id`, `state`, `version`, `initial_commit_sha`, `approved_artifact_hash`, `error`, `requires_manual_approval`, `approved_by`, `created_at`, `updated_at`.
-    - `RemediationAttemptModel`: `id`, `deployment_id`, `attempt_number`, `git_diff`, `files_modified`, `status`, `created_at`.
-    - `DeploymentEventModel`: `id`, `deployment_id`, `state`, `version`, `event_type`, `payload`, `timestamp`.
-  - Write an Alembic migration in `alembic/versions/` creating these tables.
-  - Implement `PostgresDeploymentStore` implementing the `IDeploymentStore` interface with atomic SQL queries enforcing Optimistic Concurrency Control (OCC):
-    ```sql
-    UPDATE deployments 
-    SET state = :new_state, version = version + 1, updated_at = :now
-    WHERE id = :id AND version = :expected_version;
-    ```
-    Raise `ConcurrencyConflictError` if 0 rows are affected.
+  - Stand up live PostgreSQL instance in CI/Docker Compose and run `alembic upgrade head`.
 
-#### 2.2 Production Celery & Redis Task Execution
+#### 2.2 Production Celery & Redis Task Execution (Completed & Wired)
 - **Current State:**
-  - `apps/backend/tasks.py` contains `run_deployment_pipeline` task skeleton.
-  - `apps/backend/deployment_routes.py` runs tasks in FastAPI's in-process `BackgroundTasks`.
+  - `apps/backend/tasks.py` contains `run_deployment_pipeline` Celery task.
+  - `apps/backend/config.py` configured with `USE_CELERY` and `REDIS_URL`.
+  - `POST /deployments/orchestrate` in [`apps/backend/deployment_routes.py`](file:///home/appdev/AgentCloud/apps/backend/deployment_routes.py) dynamically dispatches to Celery worker queue via `run_deployment_pipeline.delay(...)` with graceful fallback to FastAPI `BackgroundTasks`.
 - **Remaining Work:**
-  - Configure Redis connection string in `apps/backend/config.py` (`CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`).
-  - Wire `POST /deployments/orchestrate` to dispatch to Celery via `run_deployment_pipeline.delay(...)` when running in production mode.
   - Add Celery dead-letter queue (DLQ) and exponential retry policies for unhandled worker exceptions.
   - Implement distributed locking with Redis for deployment jobs to complement OCC versioning.
 
