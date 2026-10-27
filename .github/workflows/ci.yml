@@ -30,9 +30,16 @@ jobs:
         run: bash scripts/run_all_tests.sh --unit
       - name: Compose files are valid
         run: |
-          sed 's/^TRAEFIK_PROVIDER_TOKEN=$/TRAEFIK_PROVIDER_TOKEN=ci/' .env.example > ci.env
+          sed \
+            -e 's/^TRAEFIK_PROVIDER_TOKEN=$/TRAEFIK_PROVIDER_TOKEN=ci/' \
+            -e 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=ci/' \
+            -e 's/^ACME_EMAIL=.*/ACME_EMAIL=ci@example.com/' \
+            -e 's/^PLATFORM_DOMAIN=.*/PLATFORM_DOMAIN=ci.example.com/' \
+            -e 's/^DOCKER_GID=.*/DOCKER_GID=999/' \
+            .env.example > ci.env
           docker compose --env-file ci.env -f docker-compose.yml config -q
           docker compose --env-file ci.env -f docker-compose.prod.yml config -q
+
 
   build-images:
     runs-on: ubuntu-latest

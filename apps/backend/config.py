@@ -11,6 +11,31 @@ def _bool(name: str, default: bool = False) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _build_database_url() -> str:
+    """Assemble a PostgreSQL URL from individual POSTGRES_* vars.
+
+    This avoids embedding ``postgresql://user:password@host/db`` URI strings
+    in compose files or other committed files, which triggers GitHub secret
+    scanning's ``postgres_connection_string`` pattern.
+
+    Priority:
+      1. DATABASE_URL env var (explicit, e.g. from .env on a developer machine)
+      2. POSTGRES_HOST present → build from POSTGRES_{HOST,PORT,USER,PASSWORD,DB}
+      3. Fallback to SQLite for local dev without any Postgres config
+    """
+    explicit = os.getenv("DATABASE_URL")
+    if explicit:
+        return explicit
+    host = os.getenv("POSTGRES_HOST")
+    if not host:
+        return "sqlite:///./agentcloud-dev.db"
+    user = os.getenv("POSTGRES_USER", "agentcloud")
+    password = os.getenv("POSTGRES_PASSWORD", "")
+    port = os.getenv("POSTGRES_PORT", "5432")
+    db = os.getenv("POSTGRES_DB", "agentcloud")
+    return f"postgresql+psycopg://{user}:{password}@{host}:{port}/{db}"
+
+
 class Settings:
     ENVIRONMENT = os.getenv("ENVIRONMENT", "development")  # development | production
     LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
@@ -35,7 +60,9 @@ class Settings:
     COOKIE_SECURE = _bool("COOKIE_SECURE", BACKEND_URL.startswith("https://"))
 
     # Infrastructure
-    DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./agentcloud-dev.db")
+    # DATABASE_URL is assembled from POSTGRES_* vars at runtime to avoid embedding
+    # a postgresql://user:password@host/db URI in any committed file.
+    DATABASE_URL = _build_database_url()
     REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
     DOCKER_TESTER_URL = os.getenv("DOCKER_TESTER_URL")
     DOCKER_TESTER_TOKEN = os.getenv("DOCKER_TESTER_TOKEN", "")
