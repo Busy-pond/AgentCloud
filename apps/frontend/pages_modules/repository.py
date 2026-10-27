@@ -6,14 +6,15 @@ import requests
 import streamlit as st
 import pandas as pd
 
+from frontend_config import BACKEND_URL, connect_github_url
+from services.backend_client import BackendError
 from services.github_service import GitHubAppService
 from utils.security import mask_id
 
 # Generous timeouts: GitHub token + API = 2 network hops; docker analyze = cold pull
 REPO_FETCH_TIMEOUT    = 45   # seconds — JWT sign + installation token + repos list
 ANALYZE_TIMEOUT       = 300  # seconds — docker pull/run + git clone + AST scan
-BACKEND_URL           = "http://localhost:8000"
-GITHUB_INSTALL_URL    = "https://github.com/apps/agentcloud-dev-a34656/installations/new"
+GITHUB_INSTALL_URL    = connect_github_url()   # backend adds a CSRF state, then redirects to GitHub
 
 
 
@@ -270,7 +271,7 @@ def render_repository_page(client, backend_online: bool):
                     try:
                         resp = requests.get(
                             f"{BACKEND_URL}/github/repositories",
-                            params={"session_id": session_id},
+                            headers={"Authorization": f"Bearer {session_id}"},
                             timeout=REPO_FETCH_TIMEOUT,
                         )
                         if resp.status_code == 200:
@@ -298,12 +299,12 @@ def render_repository_page(client, backend_online: bool):
                         )
                     except requests.exceptions.ConnectionError:
                         st.markdown(
-                            """
+                            f"""
                             <div style="background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.35);
                                         border-radius:6px;padding:1rem;">
                                 <div style="font-weight:700;color:#F59E0B;margin-bottom:0.4rem;">⚠ Backend Unreachable</div>
                                 <div style="font-size:0.85rem;color:#CBD5E1;">
-                                    Cannot connect to <code>http://localhost:8000</code>.<br>
+                                    Cannot connect to <code>{BACKEND_URL}</code>.<br>
                                     Start the backend: <code>uvicorn main:app --reload --port 8000</code>
                                 </div>
                             </div>
@@ -422,11 +423,12 @@ def render_repository_page(client, backend_online: bool):
                 time.sleep(0.3)
                 progress.progress(15, text="🔑 Installation token generated — spinning up Docker sandbox container…")
                 time.sleep(0.2)
-                progress.progress(30, text="🐳 docker run --rm agentcloud-analyzer-sandbox  (first run pulls image)…")
+                progress.progress(30, text="🐳 docker-tester workspace sandbox: one-shot clone, network cut after clone…")
 
                 resp = requests.post(
                     f"{BACKEND_URL}/github/analyze",
-                    json={"session_id": session_id, "repository_id": repo_id},
+                    json={"repository_id": repo_id},
+                    headers={"Authorization": f"Bearer {session_id}"},
                     timeout=ANALYZE_TIMEOUT,
                 )
 
@@ -461,12 +463,12 @@ def render_repository_page(client, backend_online: bool):
                 )
             except requests.exceptions.ConnectionError:
                 st.markdown(
-                    """
+                    f"""
                     <div style="background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.35);
                                 border-radius:6px;padding:1rem;">
                         <div style="font-weight:700;color:#F59E0B;margin-bottom:0.4rem;">⚠ Backend Unreachable</div>
                         <div style="font-size:0.85rem;color:#CBD5E1;">
-                            Cannot connect to <code>http://localhost:8000</code>.<br>
+                            Cannot connect to <code>{BACKEND_URL}</code>.<br>
                             Start the backend: <code>uvicorn main:app --reload --port 8000</code>
                         </div>
                     </div>
@@ -477,6 +479,20 @@ def render_repository_page(client, backend_online: bool):
                 st.error(f"Sandboxed analysis error: {exc}")
 
     st.markdown("</div>", unsafe_allow_html=True)
+
+    # ── Deploy ─────────────────────────────────────────────────────────────────
+    if st.button(
+        "🚀 Deploy this repository" if can_analyze else "🚀 Deploy (connect GitHub and select a repository first)",
+        use_container_width=True,
+        disabled=not can_analyze,
+    ):
+        try:
+            deployment = client.create_deployment(selected_repo["id"])
+            st.session_state.current_deployment_id = deployment["id"]
+            st.session_state.current_page = "deployments"
+            st.rerun()
+        except BackendError as exc:
+            st.error(f"Could not start deployment: {exc}")
 
     # ── Render last analysis result if available ──────────────────────────────
     if "last_analysis" in st.session_state:
@@ -528,10 +544,10 @@ def render_repository_page(client, backend_online: bool):
                 </div>
                 <div style="margin-top:0.75rem;font-size:0.8rem;color:#94A3B8;">
                     Enforced security controls inside the container:<br>
-                    <span style="color:#10B981;">✓</span> Ephemeral (<code>--rm</code> flag)<br>
-                    <span style="color:#10B981;">✓</span> Read-only host filesystem<br>
-                    <span style="color:#10B981;">✓</span> Token injected via URL only (not env)<br>
-                    <span style="color:#10B981;">✓</span> No port exposure
+                    <span style="color:#10B981;">✓</span> Workspace destroyed after analysis<br>
+                    <span style="color:#10B981;">✓</span> Token used once; never in a URL or .git/config<br>
+                    <span style="color:#10B981;">✓</span> Network disconnected after cloning<br>
+                    <span style="color:#10B981;">✓</span> No Docker socket, no port exposure
                 </div>
             </div>
             """,

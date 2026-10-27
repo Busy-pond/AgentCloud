@@ -2,10 +2,11 @@
 sandbox_tools.py
 ----------------
 The 9 controlled tools the AI Remediation Agent executes strictly inside the
-sandbox container via `docker exec`. Each tool is a pure Python function that
-calls docker exec and returns a structured result.
+workspace sandbox. Every call goes over HTTP to the docker-tester service
+(``/workspaces/{sandbox_id}/...``), which is the only component with Docker access
+and which rejects sandbox IDs it did not create.
 
-No tool ever writes to the host filesystem. All paths are relative to
+No tool ever writes to the host filesystem of the caller. All paths are relative to
 /workspace/repository inside the sandbox container.
 
 Tools
@@ -23,14 +24,22 @@ Tools
 
 from __future__ import annotations
 
-import json
-import subprocess
 import logging
+import os
+import shlex
 from typing import Any
+
+import httpx
 
 logger = logging.getLogger("agentcloud.agent.sandbox_tools")
 
 WORKSPACE_PATH = "/workspace/repository"
+
+# Binaries the agent may run. The sandbox has no network after cloning, so even these
+# cannot exfiltrate anything; the allowlist keeps the agent to inspection/build tooling.
+ALLOWED_BINARIES = frozenset({"ls", "cat", "grep", "find", "python", "python3", "node", "npm", "pip", "git"})
+_SHELL_METACHARS = set(";|&<>`$\n\\")
+MAX_COMMAND_TIMEOUT = 120
 
 
 class SandboxToolError(Exception):
@@ -40,33 +49,57 @@ class SandboxToolError(Exception):
 class SandboxTools:
     """
     Wraps all controlled sandbox tool operations.
-    All operations execute inside the given Docker container (sandbox_id).
+    All operations execute inside the given workspace sandbox via the docker-tester API.
     """
 
-    def __init__(self, sandbox_id: str):
+    def __init__(
+        self,
+        sandbox_id: str,
+        base_url: str | None = None,
+        token: str | None = None,
+        client: httpx.Client | None = None,
+    ):
         self.sandbox_id = sandbox_id
+        base_url = (base_url or os.environ.get("DOCKER_TESTER_URL") or "http://localhost:9999").rstrip("/")
+        token = token if token is not None else os.environ.get("DOCKER_TESTER_TOKEN", "")
+        self._client = client or httpx.Client(
+            base_url=base_url,
+            headers={"Authorization": f"Bearer {token}"} if token else {},
+            timeout=httpx.Timeout(180.0, connect=10.0),
+        )
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _exec(self, command: list[str], timeout: int = 30) -> subprocess.CompletedProcess:
-        """Run `docker exec <sandbox_id> <command>` and return the result."""
-        full_cmd = ["docker", "exec", self.sandbox_id] + command
-        logger.debug("SandboxTools._exec: %s", " ".join(full_cmd))
+    def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+        url = f"/workspaces/{self.sandbox_id}{path}"
         try:
-            return subprocess.run(
-                full_cmd,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-            )
-        except subprocess.TimeoutExpired:
-            raise SandboxToolError(f"Command timed out after {timeout}s: {' '.join(command)}")
+            response = self._client.request(method, url, **kwargs)
+        except httpx.HTTPError as exc:
+            raise SandboxToolError(f"docker-tester unreachable: {exc}") from exc
+        if response.status_code >= 400:
+            try:
+                detail = response.json().get("detail", response.text)
+            except ValueError:
+                detail = response.text
+            raise SandboxToolError(f"{method} {path} failed ({response.status_code}): {detail}")
+        return response.json()
 
-    def _exec_shell(self, shell_cmd: str, timeout: int = 60) -> subprocess.CompletedProcess:
-        """Run a shell string inside the sandbox via /bin/sh -c."""
-        return self._exec(["/bin/sh", "-c", shell_cmd], timeout=timeout)
+    def _exec(self, argv: list[str], timeout: int = 30, workdir: str | None = None) -> dict[str, Any]:
+        """Run an argv (never a shell string) inside the sandbox and return the exec result."""
+        logger.debug("SandboxTools._exec: %s", argv)
+        body: dict[str, Any] = {"argv": argv, "timeout": timeout}
+        if workdir:
+            body["workdir"] = workdir
+        return self._request("POST", "/exec", json=body)
+
+    @staticmethod
+    def _safe_rel(path: str) -> str:
+        cleaned = (path or ".").replace("\\", "/").lstrip("/")
+        if ".." in cleaned.split("/"):
+            raise SandboxToolError(f"Path '{path}' must not contain '..'")
+        return cleaned or "."
 
     # ------------------------------------------------------------------
     # Tool: list_files
@@ -74,16 +107,15 @@ class SandboxTools:
 
     def list_files(self, path: str = ".") -> list[str]:
         """List directory entries inside /workspace/repository/<path>."""
-        target = f"{WORKSPACE_PATH}/{path}".rstrip("/")
+        target = f"{WORKSPACE_PATH}/{self._safe_rel(path)}".rstrip("/.").rstrip("/") or WORKSPACE_PATH
         result = self._exec(["find", target, "-maxdepth", "2", "-not", "-path", "*/.*"])
-        if result.returncode != 0:
-            raise SandboxToolError(f"list_files failed: {result.stderr}")
-        lines = [
+        if result["exit_code"] != 0:
+            raise SandboxToolError(f"list_files failed: {result['stderr']}")
+        return [
             line.replace(WORKSPACE_PATH + "/", "", 1).replace(WORKSPACE_PATH, ".")
-            for line in result.stdout.splitlines()
+            for line in result["stdout"].splitlines()
             if line.strip()
         ]
-        return lines
 
     # ------------------------------------------------------------------
     # Tool: read_file
@@ -91,11 +123,9 @@ class SandboxTools:
 
     def read_file(self, path: str, max_lines: int = 500) -> str:
         """Read up to max_lines lines from a file inside the sandbox."""
-        target = f"{WORKSPACE_PATH}/{path}"
-        result = self._exec(["head", "-n", str(max_lines), target])
-        if result.returncode != 0:
-            raise SandboxToolError(f"read_file failed for '{path}': {result.stderr}")
-        return result.stdout
+        data = self._request("GET", "/files", params={"path": self._safe_rel(path)})
+        lines = data["content"].splitlines(keepends=True)
+        return "".join(lines[: max(1, int(max_lines))])
 
     # ------------------------------------------------------------------
     # Tool: search_files
@@ -103,26 +133,25 @@ class SandboxTools:
 
     def search_files(self, pattern: str, file_pattern: str = "*") -> list[dict[str, Any]]:
         """Ripgrep-style search: find lines matching `pattern` in files matching `file_pattern`."""
-        # Use grep -r with --include
-        cmd = f"grep -rn --include='{file_pattern}' -E '{pattern}' {WORKSPACE_PATH} 2>/dev/null | head -100"
-        result = self._exec_shell(cmd)
+        argv = ["grep", "-rn", f"--include={file_pattern or '*'}", "--exclude-dir=.git", "-E", "--", pattern, WORKSPACE_PATH]
+        result = self._exec(argv, timeout=60)
+        if result["exit_code"] not in (0, 1):  # 1 == no matches
+            raise SandboxToolError(f"search_files failed: {result['stderr']}")
         matches = []
-        for line in result.stdout.splitlines():
-            if ":" in line:
-                # Format: /workspace/repository/path/file.py:42:matched line content
-                parts = line.split(":", 2)
-                if len(parts) >= 3:
-                    file_path = parts[0].replace(WORKSPACE_PATH + "/", "", 1)
-                    try:
-                        line_no = int(parts[1])
-                    except ValueError:
-                        line_no = 0
-                    content = parts[2]
-                    matches.append({
-                        "file": file_path,
-                        "line": line_no,
-                        "content": content,
-                    })
+        for line in result["stdout"].splitlines()[:100]:
+            # Format: /workspace/repository/path/file.py:42:matched line content
+            parts = line.split(":", 2)
+            if len(parts) < 3:
+                continue
+            try:
+                line_no = int(parts[1])
+            except ValueError:
+                line_no = 0
+            matches.append({
+                "file": parts[0].replace(WORKSPACE_PATH + "/", "", 1),
+                "line": line_no,
+                "content": parts[2],
+            })
         return matches
 
     # ------------------------------------------------------------------
@@ -130,31 +159,8 @@ class SandboxTools:
     # ------------------------------------------------------------------
 
     def write_file(self, path: str, content: str) -> bool:
-        """
-        Create or overwrite a file inside the sandbox workspace.
-        Content is written via a heredoc-style printf to avoid shell quoting issues.
-        """
-        target = f"{WORKSPACE_PATH}/{path}"
-        # Ensure parent directory exists
-        parent_dir = "/".join(target.split("/")[:-1])
-        self._exec_shell(f"mkdir -p '{parent_dir}'")
-
-        # Write via python3 inside the sandbox to safely handle any content
-        escaped = content.replace("'", "'\\''")
-        write_cmd = (
-            f"python3 -c \""
-            f"import os; "
-            f"content = '''{escaped}'''; "
-            f"open('{target}', 'w').write(content)"
-            f"\""
-        )
-        # Use a temp file approach for reliability
-        result = self._exec([
-            "python3", "-c",
-            f"open('{target}', 'w', encoding='utf-8').write({repr(content)})"
-        ])
-        if result.returncode != 0:
-            raise SandboxToolError(f"write_file failed for '{path}': {result.stderr}")
+        """Create or overwrite a file inside the sandbox workspace."""
+        self._request("PUT", "/files", json={"path": self._safe_rel(path), "content": content})
         logger.info("SandboxTools.write_file: wrote '%s'", path)
         return True
 
@@ -163,18 +169,14 @@ class SandboxTools:
     # ------------------------------------------------------------------
 
     def modify_file(self, path: str, target: str, replacement: str) -> bool:
-        """
-        Replace the first occurrence of `target` string with `replacement` in a file.
-        Uses Python inside the sandbox for reliable unicode handling.
-        """
-        abs_path = f"{WORKSPACE_PATH}/{path}"
-        result = self._exec([
-            "python3", "-c",
-            f"p=open('{abs_path}','r',encoding='utf-8').read();"
-            f"open('{abs_path}','w',encoding='utf-8').write(p.replace({repr(target)},{repr(replacement)},1))"
-        ])
-        if result.returncode != 0:
-            raise SandboxToolError(f"modify_file failed for '{path}': {result.stderr}")
+        """Replace the first occurrence of `target` string with `replacement` in a file."""
+        rel = self._safe_rel(path)
+        current = self._request("GET", "/files", params={"path": rel})
+        if current.get("truncated"):
+            raise SandboxToolError(f"modify_file: '{path}' is too large to patch safely")
+        if target not in current["content"]:
+            raise SandboxToolError(f"modify_file: target text not found in '{path}'")
+        self._request("PUT", "/files", json={"path": rel, "content": current["content"].replace(target, replacement, 1)})
         logger.info("SandboxTools.modify_file: patched '%s'", path)
         return True
 
@@ -184,10 +186,7 @@ class SandboxTools:
 
     def delete_file(self, path: str) -> bool:
         """Delete a file from the sandbox workspace."""
-        target = f"{WORKSPACE_PATH}/{path}"
-        result = self._exec(["rm", "-f", target])
-        if result.returncode != 0:
-            raise SandboxToolError(f"delete_file failed for '{path}': {result.stderr}")
+        self._request("DELETE", "/files", params={"path": self._safe_rel(path)})
         return True
 
     # ------------------------------------------------------------------
@@ -196,15 +195,25 @@ class SandboxTools:
 
     def run_command(self, command: str, timeout: int = 60) -> dict[str, Any]:
         """
-        Execute an arbitrary shell command inside the sandbox working directory.
+        Execute an allowlisted command (no shell operators) in the repository directory.
         Returns {returncode, stdout, stderr}.
         """
-        cmd = f"cd {WORKSPACE_PATH} && {command}"
-        result = self._exec_shell(cmd, timeout=timeout)
+        if any(ch in _SHELL_METACHARS for ch in command):
+            raise SandboxToolError("Shell operators (; | & < > ` $ \\) are not allowed; run one command at a time")
+        try:
+            argv = shlex.split(command)
+        except ValueError as exc:
+            raise SandboxToolError(f"Could not parse command: {exc}") from exc
+        if not argv:
+            raise SandboxToolError("Empty command")
+        binary = argv[0].rsplit("/", 1)[-1]
+        if binary not in ALLOWED_BINARIES:
+            raise SandboxToolError(f"'{binary}' is not allowed. Allowed: {', '.join(sorted(ALLOWED_BINARIES))}")
+        result = self._exec(argv, timeout=max(1, min(int(timeout), MAX_COMMAND_TIMEOUT)), workdir=WORKSPACE_PATH)
         return {
-            "returncode": result.returncode,
-            "stdout": result.stdout[:4000],   # cap for LLM context
-            "stderr": result.stderr[:2000],
+            "returncode": result["exit_code"],
+            "stdout": result["stdout"][:4000],   # cap for LLM context
+            "stderr": result["stderr"][:2000],
         }
 
     # ------------------------------------------------------------------
@@ -212,20 +221,9 @@ class SandboxTools:
     # ------------------------------------------------------------------
 
     def git_diff(self) -> str:
-        """
-        Return the unified diff of all changes made inside the sandbox workspace.
-        Uses `git diff` + `git diff --cached` to capture both staged and unstaged.
-        """
-        result = self._exec_shell(
-            f"cd {WORKSPACE_PATH} && git diff HEAD 2>/dev/null || git diff 2>/dev/null"
-        )
-        diff_output = result.stdout or ""
-
-        # Also show untracked new files
-        untracked_result = self._exec_shell(
-            f"cd {WORKSPACE_PATH} && git status --porcelain 2>/dev/null"
-        )
-        return diff_output + "\n\n--- git status ---\n" + untracked_result.stdout
+        """Return the unified diff of all changes (including new files) in the workspace."""
+        data = self._request("GET", "/diff")
+        return data.get("diff", "") + "\n\n--- git status ---\n" + data.get("status", "")
 
     # ------------------------------------------------------------------
     # Tool: run_analyzer
@@ -236,16 +234,4 @@ class SandboxTools:
         Re-run the deterministic RepositoryAnalyzer inside the sandbox to get
         an updated readiness assessment after agent modifications.
         """
-        result = self._exec([
-            "python3",
-            "/opt/agentcloud/analyzer/repository_analyzer.py",
-            WORKSPACE_PATH,
-        ], timeout=60)
-        if result.returncode != 0:
-            raise SandboxToolError(f"run_analyzer failed: {result.stderr}")
-        try:
-            return json.loads(result.stdout)
-        except json.JSONDecodeError:
-            raise SandboxToolError(
-                f"run_analyzer returned non-JSON output: {result.stdout[:500]}"
-            )
+        return self._request("POST", "/analyze")

@@ -7,6 +7,7 @@ PAGES = [
     ("overview", "⌂", "Overview"),
     ("github_auth", "◈", "GitHub Authentication"),
     ("repository", "▣", "Repository"),
+    ("deployments", "🚀", "Deployments"),
     ("sandbox", "🛡", "Sandbox"),
     ("agent_execution", "🤖", "Agent Execution"),
     ("testing", "🧪", "Testing"),

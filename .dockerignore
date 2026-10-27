@@ -1,0 +1,14 @@
+# Never send secrets or local state into an image build context.
+**/.env
+**/.env.*
+!**/.env.example
+**/*.pem
+**/*.key
+**/*.db
+.git
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+venv*/
+**/.venv
+**/node_modules

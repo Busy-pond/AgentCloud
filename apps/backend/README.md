@@ -1,51 +1,67 @@
 # AgentCloud Backend API
 
-The AgentCloud Backend (`apps/backend`) is a FastAPI-based web service that serves as the central control plane for the AgentCloud platform. It orchestrates GitHub integrations, coordinates codebase analysis, and manages deployments by interacting with the underlying core services (`repo-scanner` and `docker-tester`).
+FastAPI control plane (`apps/backend`). The same image runs the Celery **worker**
+(`celery -A worker.celery_app worker --beat`). Neither has a Docker client: everything
+Docker-shaped goes to the docker-tester service over HTTP with `DOCKER_TESTER_TOKEN`.
 
----
+## Modules
 
-## Features
+| File | Purpose |
+|---|---|
+| `main.py` | App wiring, health checks, GitHub connect flow, `/auth/*`, `/github/*` |
+| `deployment.py` | `DeploymentState` machine, in-memory `DeploymentStore`, resumable `DeploymentOrchestrator`, build-target selection |
+| `deployment_store_sql.py` | `PostgresDeploymentStore` (same interface; transition + event row in one transaction) |
+| `stores.py` | Sessions (login code → bearer token), remediation jobs, Fernet-encrypted app secrets (in-memory + SQL) |
+| `db.py`, `db_models.py`, `migrations/` | SQLAlchemy models and Alembic migrations |
+| `deployment_services.py` | Adapter the orchestrator calls: clone, scan, remediate, build, test, deploy, cleanup |
+| `docker_tester_client.py` | Typed HTTP client for docker-tester |
+| `deployment_routes.py`, `remediation_routes.py`, `sandbox_routes.py` | Owner-scoped deployment, remediation and observability (proxy) APIs |
+| `session_auth.py`, `rate_limit.py` | Bearer-session auth, ownership checks, Redis rate limits |
+| `tasks.py`, `worker.py`, `pipeline_queue.py` | Celery tasks (`run_deployment_pipeline`, `reconcile_apps`) and enqueueing |
 
-- **GitHub App Integration**: Handles OAuth flows, retrieves installation tokens, and manages authorized repository access (`/github/setup`, `/github/repositories`).
-- **Repository Analysis Orchestration**: Provides the `/github/analyze` endpoint which securely clones repositories into temporary workspaces and triggers the `repo-scanner` service to analyze the repository's tech stack and configuration.
-- **Deployment Management**: Manages async deployment tasks and orchestrates sandbox containers using the `docker-tester` service (`/deployments`).
-- **Background Tasks**: Uses FastAPI `BackgroundTasks` (with potential future Celery support) for long-running processes like sandbox executions.
+## API
 
----
+All routes except health and the GitHub redirect flow need `Authorization: Bearer <session token>`.
+Resources owned by another user return 404.
 
-## Core Technologies
+**Health:** `GET /healthz` (liveness), `GET /readyz` (checks database, Redis and docker-tester).
 
-- **Framework**: [FastAPI](https://fastapi.tiangolo.com/)
-- **Integration**: GitHub Apps (PyGithub / Requests)
-- **Dependencies**: Relies on `services/repo-scanner` and `services/docker-tester` for heavy lifting.
+**Connect GitHub**
+- `GET /github/install`: sets a CSRF `state` cookie and redirects to the app installation page.
+- `GET /github/login`: OAuth sign-in for users who already installed the app.
+- `GET /github/setup`, `GET /github/callback`: GitHub redirects here. With OAuth configured, the
+  `code` is exchanged and the user must have access to `installation_id`. The handler redirects to
+  the frontend with a single-use, 2-minute `login_code`.
+- `POST /auth/session {login_code}` returns `{session_token, expires_at, ...}`. Then use
+  `GET /auth/me` and `POST /auth/logout`.
+- `GET /github/repositories`, `GET /github/token`, `POST /github/analyze {repository_id}`
 
----
+**Deployments**
+- `POST /deployments {repository_id}` → 202. Enqueues `run_deployment_pipeline`.
+- `GET /deployments`, `GET /deployments/{id}`, `GET /deployments/{id}/events` (SSE)
+- `POST /deployments/{id}/approve` and `/reject`: the remediation approval gate.
+- `POST /deployments/{id}/open-pr`: only when `ENABLE_OPEN_PR=true`.
+- `GET /deployments/{id}/secrets` (key names only) and `POST /deployments/{id}/secrets {values}`
+- `POST /deployments/{id}/stop`, `/start` and `/redeploy`; `DELETE /deployments/{id}`
+- `GET /deployments/{id}/logs?tail=&follow=`
 
-## API Endpoints
+**Remediation** (DB-backed, by deployment): `POST /remediate/{id}` (re-run while awaiting
+approval), and `GET /remediate/{id}/status`, `/result` and `/changes`.
 
-### GitHub Auth & Repositories
-- `GET /github/setup`: Validates GitHub App installation and redirects to the frontend with a session ID.
-- `GET /github/repositories`: Lists all repositories authorized for the connected GitHub App installation.
-- `GET /github/token`: Generates an ephemeral GitHub installation access token for repository operations.
+**Sandbox observability** (read-only proxy to docker-tester): `GET /sandboxes/{deployment_id}`,
+plus `/metrics`, `/processes`, `/logs`, `/timeline`, `/security` and `/events`.
 
-### Analysis & Deployments
-- `POST /github/analyze`: Clones a selected repository into an isolated workspace and runs the structure/tech-stack analyzer. Returns a detailed `RepositoryAnalysis` JSON.
-- `POST /deployments`: Triggers an async deployment process for a given repository.
-- `GET /deployments/{deployment_id}`: Retrieves the status of a deployment.
+## Running
 
----
-
-## Getting Started
-
-### Prerequisites
-Make sure you have the virtual environment activated and the required dependencies installed (from the project root `requirements.txt`).
-
-### Running the API locally
-
-You can run the backend server using Uvicorn:
+In compose (recommended): see the root README. On the host, for API work:
 
 ```bash
+pip install -r apps/backend/requirements.txt
+cd apps/backend
+cp ../../.env.example .env        # then edit
+alembic upgrade head              # Postgres; SQLite (default DATABASE_URL) is auto-created
 uvicorn main:app --reload --port 8000
+celery -A worker.celery_app worker --beat --loglevel=INFO   # or PIPELINE_EXECUTOR=inline
 ```
 
-The API will be available at `http://localhost:8000`. You can access the auto-generated Swagger UI documentation at `http://localhost:8000/docs`.
+Tests: `python -m pytest tests` (in-memory SQLite, mocked GitHub and docker-tester).

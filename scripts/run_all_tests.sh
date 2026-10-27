@@ -5,11 +5,11 @@
 # Runs every Python test suite across the monorepo in one shot.
 #
 # Test suites:
-#   1. apps/backend/tests/                       (4 files)
-#   2. services/repo-scanner/tests/              (2 files)
-#   3. services/docker-tester/tests/unit/        (9 files)
-#   4. services/docker-tester/tests/integration/ (1 file)
-#   5. services/docker-tester/src/sandbox/       (1 file)
+#   1. apps/backend/tests/                       (API, orchestrator, stores, services)
+#   2. services/repo-scanner/tests/              (analyzer + agent SandboxTools)
+#   3. services/docker-tester/tests/unit/        (sandbox, workspaces, build/test/deploy, API)
+#   4. services/docker-tester/tests/integration/ (needs Docker + the sandbox image)
+#   5. services/docker-tester/src/sandbox/       (manual smoke script; no pytest tests)
 #
 # Usage:
 #   bash scripts/run_all_tests.sh              # run all suites
@@ -58,6 +58,14 @@ done
 
 VENV_PYTHON=""
 for _c in \
+  "${VIRTUAL_ENV:-/nonexistent}/Scripts/python.exe" \
+  "${VIRTUAL_ENV:-/nonexistent}/bin/python" \
+  "${ROOT}/.venv/Scripts/python.exe" \
+  "${ROOT}/.venv/bin/python" \
+  "${ROOT}/venv/Scripts/python.exe" \
+  "${ROOT}/venv/bin/python" \
+  "${ROOT}/venv311/Scripts/python.exe" \
+  "${ROOT}/venv311/bin/python" \
   "${ROOT}/agent/Scripts/python.exe" \
   "${ROOT}/agent/Scripts/python" \
   "${ROOT}/agent/bin/python"; do
@@ -120,7 +128,10 @@ run_suite() {
   local extra=()
   [[ ${#PYTEST_EXTRA_ARGS[@]} -gt 0 ]] && extra=("${PYTEST_EXTRA_ARGS[@]}")
 
-  if ( cd "${cwd}" && "$py" -m pytest "${abs_path}" --tb=short --no-header "${extra[@]+"${extra[@]}"}" ); then
+  local rc=0
+  ( cd "${cwd}" && "$py" -m pytest "${abs_path}" --tb=short --no-header "${extra[@]+"${extra[@]}"}" ) || rc=$?
+  if [[ $rc -eq 0 || $rc -eq 5 ]]; then
+    # 5 = no tests collected (e.g. the manual smoke script), not a failure.
     success "${label} -- all tests passed"
     SUITES_PASSED=$((SUITES_PASSED + 1))
   else

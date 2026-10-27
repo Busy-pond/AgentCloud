@@ -1,55 +1,69 @@
 # Project Implementation Status
 
-This document summarizes the current implementation status across the core components of the AgentCloud ecosystem.
+What is built across AgentCloud, as of the deployment-pipeline work (Milestones 0–8).
 
-## 0. Frontend (`apps/frontend`)
+## Frontend (`apps/frontend`)
 
-The frontend is a Streamlit-based web application providing the user interface for repository management and analysis.
+- Connect GitHub through the backend (`/github/install`, CSRF state). The single-use login code is
+  exchanged for a bearer session that is kept in server-side Streamlit state.
+- Repository discovery, sandboxed analysis, and a **Deploy** button.
+- **Deployments** page: list with state badges, plus a detail view with a live timeline (2 s
+  polling), readiness issues, the agent's diff (per-file unified diffs, Approve/Reject/Open PR), a
+  password secrets form, build/test logs, the app URL, app logs, and Stop/Start/Redeploy/Delete.
+- `BACKEND_URL`, `PUBLIC_BACKEND_URL` and `GITHUB_APP_INSTALL_URL` come from the environment.
+- The older dashboard pages (metrics, git ops, testing) still show demo data where no live
+  endpoint exists.
 
-**Implemented Features:**
-*   **GitHub OAuth Flow:** Securely connect GitHub accounts and authorize the AgentCloud app.
-*   **Repository Management:** Fetch and display a list of authorized repositories.
-*   **Codebase Analysis UI:** Trigger and display static architecture analysis data securely fetched from the backend API.
+## Backend + worker (`apps/backend`)
 
-## 1. Backend (`apps/backend`)
+- Postgres persistence (SQLAlchemy + Alembic): sessions, deployments, deployment_events,
+  remediation_jobs, app_secrets.
+- Resumable `DeploymentOrchestrator`: clone → scan → remediate (approval gate) → secrets gate →
+  build → test → deploy. Every transition persists an event and publishes to Redis.
+- Celery runs the pipeline with only the deployment ID on the queue. Tasks are acked late; an
+  interrupted stage is recorded as ERROR. `reconcile_apps` runs at worker start and every 10 minutes.
+- Security: OAuth-during-install verification plus CSRF state, bearer sessions with a 24 h
+  expiry, ownership checks on every resource, rate limits, per-user caps, generic error bodies,
+  and JSON logs with token redaction.
 
-The backend is a FastAPI application that serves as the central orchestration layer for AgentCloud.
+## docker-tester (`services/docker-tester`)
 
-**Implemented Features:**
-*   **FastAPI Core:** The main entry point (`main.py`) wiring up routes, dependencies, and configuration.
-*   **GitHub Integration:**
-    *   Authentication and setup flow (`/github/setup`) utilizing GitHub Apps and JWTs (`github_auth.py`, `github_app.py`).
-    *   Endpoints to fetch user repositories (`/github/repositories`) and clone private repositories (`github_clone.py`).
-*   **Sandbox Observability Routes (`sandbox_routes.py`):**
-    *   REST endpoints to inspect running sandboxes (`/sandboxes/{id}`).
-    *   Retrieval of real-time metrics (`/metrics`), process information (`/processes`), and historical logs.
-    *   Server-Sent Events (SSE) streaming for real-time observability.
-*   **Deployment Orchestration:** Classes for managing and storing deployments (`deployment.py`, `deployment_services.py`).
+- The only holder of the Docker socket. Every route needs the shared service token.
+- Workspaces: one-shot credential clone, network cut after clone, analyzer, argv-only exec,
+  path-checked file read/write/delete, diff and change sets. Only sandboxes it created are
+  addressable.
+- Builds with docker-py (timeout and memory cap, logs streamed into the observability store).
+- Real smoke test on an internal network: HTTP probe or HEALTHCHECK, optional test command,
+  containers always removed.
+- App runtime: `app-<slug>` on `agentcloud-apps`, `unless-stopped`, `AppRuntimeConfig` limits,
+  non-root, `no-new-privileges`, all capabilities dropped. Traefik reads routes from
+  `/traefik/dynamic` (Traefik needs no socket).
+- Start-up reconciliation removes orphaned sandboxes, test containers, networks and workspace dirs.
+- Read-only observability routes (moved from the backend) with a bounded SSE stream.
 
-## 2. Sandbox System / Docker Tester (`services/docker-tester`)
+## Analyzer and agent (`services/repo-scanner`)
 
-The Docker Tester service is the isolated execution runtime foundation designed to safely run untrusted code and automated test suites.
+- The analyzer is unchanged and runs inside `agentcloud-analyzer-sandbox`.
+- `SandboxTools` now calls docker-tester over HTTP with the same public methods. `search_files`
+  uses argv, and `run_command` has a binary allowlist, no shell operators and a 120 s cap.
+- The agent refuses to dry-run when `REQUIRE_GEMINI` is set (the default in production).
 
-**Implemented Features:**
-*   **Provider-Agnostic Interface (`SandboxProvider`):** Abstract base class allowing different backends. Currently implements `DockerSandboxProvider` (using `docker-py`).
-*   **Strict State Machine (`SandboxLifecycle`):** Enforces legal state transitions (`CREATED` → `PREPARING` → `RUNNING` ↔ `COLLECTING` → `CLEANING` → `DESTROYED`) with immutable, UTC-timestamped audit logs.
-*   **Resource & Configuration Management (`SandboxConfig`):** Unified Pydantic models enforcing limits on CPU cores, memory bounds, PIDs, network policies, and command timeouts.
-*   **Hardened Security:** 
-    *   Non-privileged execution with disabled inter-container communication (`enable_icc: false`).
-    *   Path traversal validation for workspace uploads.
-*   **Dynamic Dependency Loading:** Allows injecting `setup_commands` (like installing git) safely right after container startup for edge-case tool provisioning.
-*   **Idempotent Cleanup (`CleanupManager`):** Thread-safe teardown ensuring containers and isolated networks are thoroughly reclaimed.
+## Infrastructure
 
-## 3. Repository Analyzer (`services/repo-scanner`)
+- Per-service UTF-8 requirements, plus `requirements-dev.txt`.
+- Dockerfiles in `infrastructure/docker/` (python:3.11-slim, uid 10001, HEALTHCHECK).
+- `docker-compose.yml` (dev) and `docker-compose.prod.yml` (Traefik + Let's Encrypt, ports
+  80/443 only, named volumes, log rotation). `Makefile`, `scripts/init-env.sh`, `scripts/dev-up.sh`.
+- CI (`.github/workflows/ci.yml`): lint and unit tests, compose validation, image builds (pushed to
+  GHCR on `main`), Docker integration tests, and an optional SSH deploy.
 
-The Repository Scanner is a static codebase analyzer that inspects cloned repositories to discover tech stacks and environment details.
+## Known limitations
 
-**Implemented Features:**
-*   **Framework Detection:**
-    *   **Backend:** Python (FastAPI, Flask, Django) and Node.js (Express, NestJS, Koa) via `BackendAnalyzer`.
-    *   **Frontend:** React, Next.js, Vue, Angular, and Svelte via `FrontendAnalyzer`.
-*   **Tooling Discovery:** Identifies package managers (npm, pnpm, yarn, pip) and extracts build/start commands.
-*   **Infrastructure & Env Detection:** Scans for `Dockerfile`, `docker-compose.yml`, and environment files (`.env`, `.env.example`).
-*   **Intelligent Noise Filtering (`StructureAnalyzer`):** Automatically ignores non-source directories like `node_modules`, `.git`, `venv`, and `dist`.
-*   **Workspace Management (`WorkspaceManager`):** Manages temporary, UUID-isolated workspace directories for safe repository cloning and inspection.
-*   **Structured Output:** Produces strongly-typed Pydantic schemas (`RepositoryAnalysis`) for the master aggregator.
+- `restricted_egress` is not an allow-list. Sandboxes get full egress only while cloning and none
+  afterwards. Builds and apps have normal outbound access.
+- All apps share the `agentcloud-apps` network, so there is no per-tenant network isolation.
+- v1 builds and deploys one component per repository (`primary_component`). Monorepos with
+  several deployable services deploy only the selected one.
+- Repositories without a Dockerfile need the agent (Gemini) to write one. There is no
+  deterministic Dockerfile generator.
+- Redeploy stops the old container before starting the new one, so there is a brief downtime.

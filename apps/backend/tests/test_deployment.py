@@ -1,70 +1,277 @@
 import asyncio
-import sys
 import unittest
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from cryptography.fernet import Fernet
 
-from deployment import DeploymentOrchestrator, DeploymentState, DeploymentStore, InvalidStateTransition
+from deployment import (
+    DeploymentOrchestrator,
+    DeploymentState,
+    DeploymentStore,
+    InvalidStateTransition,
+    make_slug,
+    select_build_target,
+)
+from stores import InMemoryRemediationJobStore, InMemorySecretStore
+
+S = DeploymentState
+
+READY_ANALYSIS = {
+    "components": [{"type": "backend", "root": ".", "framework": "FastAPI", "port": 8000}],
+    "infrastructure": {"dockerfiles": [{"path": "Dockerfile", "exposed_ports": [8000]}]},
+    "environment": {"missing_secrets": []},
+    "readiness": {"issues": []},
+}
 
 
 class PassingServices:
-    async def scan(self, repository):
-        return {"framework": "fastapi"}
+    def __init__(self, analysis=None):
+        self.analysis = analysis or READY_ANALYSIS
+        self.calls = []
 
-    async def test(self, repository, analysis):
-        return {"passed": True, "logs": "all tests passed"}
+    async def clone(self, deployment):
+        self.calls.append("clone")
+        return {"sandbox_id": "sbx-1", "commit_sha": "abc123"}
 
-    async def deploy(self, repository, analysis):
-        return {"url": "http://deployment.example"}
+    async def scan(self, deployment):
+        self.calls.append("scan")
+        return self.analysis
+
+    async def remediate(self, deployment, issues, analysis):
+        self.calls.append("remediate")
+        return {"status": "completed", "files_changed": ["Dockerfile"], "git_diff": "diff --git a/Dockerfile b/Dockerfile\n"}
+
+    async def build(self, deployment):
+        self.calls.append("build")
+        return {"success": True, "image": f"agentcloud/app-{deployment.id}:abc123", "logs": "built"}
+
+    async def test(self, deployment, env):
+        self.calls.append(("test", dict(env)))
+        return {"passed": True, "logs": "all tests passed", "port": 8000}
+
+    async def deploy(self, deployment, env):
+        self.calls.append(("deploy", dict(env)))
+        return {"url": "http://deployment.example", "container_id": "c1"}
+
+    async def cleanup(self, deployment):
+        self.calls.append(("cleanup", deployment.sandbox_id))
+
+    async def stop_app(self, deployment):
+        self.calls.append("stop")
+        return {}
+
+    async def start_app(self, deployment):
+        self.calls.append("start")
+        return {}
+
+    async def remove_app(self, deployment):
+        self.calls.append("remove")
+        return {}
 
 
 class FailingTestServices(PassingServices):
-    async def test(self, repository, analysis):
-        return {"passed": False, "error": "container exited with 1"}
+    async def test(self, deployment, env):
+        return {"passed": False, "failure_reason": "container exited with 1", "logs": "Traceback..."}
+
+
+class FailingBuildServices(PassingServices):
+    async def build(self, deployment):
+        return {"success": False, "failure_reason": "No Dockerfile at 'Dockerfile'.", "logs": ""}
 
 
 class BrokenScannerServices(PassingServices):
-    async def scan(self, repository):
+    async def scan(self, deployment):
         raise RuntimeError("clone failed")
+
+
+def run(coro):
+    return asyncio.run(coro)
 
 
 class DeploymentOrchestratorTests(unittest.TestCase):
     def setUp(self):
         self.store = DeploymentStore()
-        self.deployment = self.store.create({"id": 1, "name": "demo", "clone_url": "https://example.test/demo.git"})
+        self.secrets = InMemorySecretStore(Fernet.generate_key().decode())
+        self.jobs = InMemoryRemediationJobStore()
+        self.deployment = self.store.create(
+            {"id": 1, "name": "demo", "full_name": "o/demo", "clone_url": "https://github.com/o/demo.git"},
+            owner_key="user:1",
+            installation_id=7,
+        )
+
+    def orchestrator(self, services):
+        return DeploymentOrchestrator(self.store, services, secrets=self.secrets, remediation_jobs=self.jobs)
 
     def test_successful_workflow_reaches_running(self):
-        result = asyncio.run(DeploymentOrchestrator(self.store, PassingServices()).run(self.deployment.id))
+        services = PassingServices()
+        result = run(self.orchestrator(services).run(self.deployment.id))
 
-        self.assertEqual(result.state, DeploymentState.RUNNING)
+        self.assertEqual(result.state, S.RUNNING)
+        self.assertEqual(result.url, "http://deployment.example")
         self.assertEqual([event["state"] for event in result.events], [
-            DeploymentState.REPOSITORIES_UPLOADED,
-            DeploymentState.SCANNING,
-            DeploymentState.CONFIGURATION_READY,
-            DeploymentState.TESTING,
-            DeploymentState.PASSED,
-            DeploymentState.DEPLOYING,
-            DeploymentState.RUNNING,
+            S.REPOSITORIES_UPLOADED, S.CLONING, S.SCANNING, S.CONFIGURATION_READY,
+            S.BUILDING, S.TESTING, S.PASSED, S.DEPLOYING, S.RUNNING,
         ])
+        # The workspace sandbox is destroyed once the app is running.
+        self.assertIn(("cleanup", "sbx-1"), services.calls)
+        self.assertIsNone(self.store.get(self.deployment.id).sandbox_id)
 
-    def test_failed_tests_are_persisted_and_propagated(self):
-        result = asyncio.run(DeploymentOrchestrator(self.store, FailingTestServices()).run(self.deployment.id))
+    def test_failed_tests_are_persisted_and_terminal(self):
+        services = FailingTestServices()
+        result = run(self.orchestrator(services).run(self.deployment.id))
 
-        self.assertEqual(result.state, DeploymentState.ERROR)
+        self.assertEqual(result.state, S.FAILED)
         self.assertEqual(result.error, "container exited with 1")
         self.assertEqual(result.test_result["passed"], False)
-        self.assertEqual(result.events[-2]["state"], DeploymentState.FAILED)
+        self.assertIn(("cleanup", "sbx-1"), services.calls)
+
+    def test_failed_build_stops_before_testing(self):
+        result = run(self.orchestrator(FailingBuildServices()).run(self.deployment.id))
+        self.assertEqual(result.state, S.FAILED)
+        self.assertIn("No Dockerfile", result.error)
+        self.assertNotIn(S.TESTING, [e["state"] for e in result.events])
 
     def test_service_exception_moves_workflow_to_error(self):
-        result = asyncio.run(DeploymentOrchestrator(self.store, BrokenScannerServices()).run(self.deployment.id))
+        result = run(self.orchestrator(BrokenScannerServices()).run(self.deployment.id))
 
-        self.assertEqual(result.state, DeploymentState.ERROR)
+        self.assertEqual(result.state, S.ERROR)
         self.assertEqual(result.error, "clone failed")
 
     def test_store_rejects_skipped_state_transition(self):
         with self.assertRaises(InvalidStateTransition):
-            self.store.transition(self.deployment.id, DeploymentState.RUNNING)
+            self.store.transition(self.deployment.id, S.RUNNING)
+
+    def test_agent_fixable_issues_pause_for_approval_then_continue(self):
+        analysis = {
+            **READY_ANALYSIS,
+            "readiness": {"issues": [{
+                "id": "DOCKERFILE_NO_HEALTHCHECK", "deployment_blocking": True,
+                "resolution": {"type": "auto_generate", "agent_allowed": True},
+            }]},
+        }
+        services = PassingServices(analysis)
+        orchestrator = self.orchestrator(services)
+
+        paused = run(orchestrator.run(self.deployment.id))
+        self.assertEqual(paused.state, S.AWAITING_APPROVAL)
+        self.assertEqual(paused.remediation_status, "pending_approval")
+        self.assertEqual(self.jobs.latest(self.deployment.id).status, "completed")
+        self.assertNotIn("build", services.calls)
+
+        orchestrator.approve(self.deployment.id)
+        services.analysis = READY_ANALYSIS  # the agent fixed it
+        done = run(orchestrator.run(self.deployment.id))
+        self.assertEqual(done.state, S.RUNNING)
+        self.assertEqual(done.remediation_status, "applied")
+        # Re-analysed after approval, before building.
+        self.assertEqual(services.calls.count("scan"), 2)
+
+    def test_reject_moves_to_error_and_cleans_up(self):
+        analysis = {**READY_ANALYSIS, "readiness": {"issues": [{
+            "id": "X", "deployment_blocking": True, "resolution": {"agent_allowed": True},
+        }]}}
+        services = PassingServices(analysis)
+        orchestrator = self.orchestrator(services)
+        run(orchestrator.run(self.deployment.id))
+
+        rejected = run(orchestrator.reject(self.deployment.id))
+        self.assertEqual(rejected.state, S.ERROR)
+        self.assertIn(("cleanup", "sbx-1"), services.calls)
+
+    def test_remediation_failure_is_recorded_and_errors(self):
+        class NoGemini(PassingServices):
+            async def remediate(self, deployment, issues, analysis):
+                raise RuntimeError("AI remediation requires GEMINI_API_KEY")
+
+        analysis = {**READY_ANALYSIS, "readiness": {"issues": [{
+            "id": "X", "deployment_blocking": True, "resolution": {"agent_allowed": True},
+        }]}}
+        result = run(self.orchestrator(NoGemini(analysis)).run(self.deployment.id))
+        self.assertEqual(result.state, S.ERROR)
+        self.assertIn("GEMINI_API_KEY", result.error)
+        self.assertEqual(self.jobs.latest(self.deployment.id).status, "failed")
+
+    def test_missing_secrets_pause_until_submitted_and_are_injected(self):
+        analysis = {**READY_ANALYSIS, "environment": {"missing_secrets": ["API_KEY"]}}
+        services = PassingServices(analysis)
+        orchestrator = self.orchestrator(services)
+
+        paused = run(orchestrator.run(self.deployment.id))
+        self.assertEqual(paused.state, S.AWAITING_SECRETS)
+
+        self.secrets.set_many(self.deployment.id, {"API_KEY": "s3cret"})
+        orchestrator.secrets_submitted(self.deployment.id)
+        done = run(orchestrator.run(self.deployment.id))
+        self.assertEqual(done.state, S.RUNNING)
+        self.assertIn(("test", {"API_KEY": "s3cret"}), services.calls)
+        self.assertIn(("deploy", {"API_KEY": "s3cret"}), services.calls)
+        self.assertNotIn("s3cret", repr(done.to_dict()))
+
+    def test_interrupted_stage_is_recorded_as_error(self):
+        self.store.transition(self.deployment.id, S.CLONING)
+        result = run(self.orchestrator(PassingServices()).run(self.deployment.id))
+        self.assertEqual(result.state, S.ERROR)
+        self.assertIn("interrupted", result.error)
+
+    def test_stop_start_redeploy_and_destroy(self):
+        services = PassingServices()
+        orchestrator = self.orchestrator(services)
+        run(orchestrator.run(self.deployment.id))
+
+        self.assertEqual(run(orchestrator.stop(self.deployment.id)).state, S.STOPPED)
+        self.assertEqual(run(orchestrator.start(self.deployment.id)).state, S.RUNNING)
+
+        reset = run(orchestrator.prepare_redeploy(self.deployment.id))
+        self.assertEqual(reset.state, S.REPOSITORIES_UPLOADED)
+        self.assertIsNone(reset.analysis)
+        self.assertEqual(run(orchestrator.run(self.deployment.id)).state, S.RUNNING)
+
+        run(orchestrator.destroy(self.deployment.id))
+        self.assertIsNone(self.store.get(self.deployment.id))
+        self.assertIn("remove", services.calls)
+
+    def test_waiting_deployment_is_left_alone(self):
+        analysis = {**READY_ANALYSIS, "environment": {"missing_secrets": ["API_KEY"]}}
+        orchestrator = self.orchestrator(PassingServices(analysis))
+        run(orchestrator.run(self.deployment.id))
+        again = run(orchestrator.run(self.deployment.id))
+        self.assertEqual(again.state, S.AWAITING_SECRETS)
+
+
+class BuildTargetTests(unittest.TestCase):
+    def test_prefers_component_with_its_own_dockerfile(self):
+        analysis = {
+            "components": [
+                {"type": "frontend", "root": "web", "port": 3000, "confidence": 0.9},
+                {"type": "backend", "root": "api", "port": 8000, "confidence": 0.8},
+            ],
+            "infrastructure": {"dockerfiles": [
+                {"path": "web/Dockerfile", "exposed_ports": [3000]},
+                {"path": "api/Dockerfile", "exposed_ports": [8000]},
+            ]},
+        }
+        target = select_build_target(analysis)
+        self.assertEqual(target["component_type"], "backend")
+        self.assertEqual(target["context"], "api")
+        self.assertEqual(target["dockerfile"], "Dockerfile")
+        self.assertEqual(target["port"], 8000)
+
+    def test_root_dockerfile_and_exposed_port_fallback(self):
+        analysis = {
+            "components": [{"type": "backend", "root": "."}],
+            "infrastructure": {"dockerfiles": [{"path": "Dockerfile", "exposed_ports": [5000]}]},
+        }
+        target = select_build_target(analysis)
+        self.assertEqual((target["context"], target["port"]), (".", 5000))
+
+    def test_no_dockerfile_reports_component_root(self):
+        target = select_build_target({"components": [{"type": "backend", "root": "svc"}]})
+        self.assertEqual(target["context"], "svc")
+        self.assertFalse(target["has_dockerfile"])
+
+    def test_slug_is_dns_safe(self):
+        slug = make_slug("My_Cool.Repo!!", "0f3c9e2a-1111-2222-3333-444455556666")
+        self.assertRegex(slug, r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
+        self.assertTrue(slug.startswith("my-cool-repo-"))
 
 
 if __name__ == "__main__":

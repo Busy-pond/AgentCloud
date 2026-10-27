@@ -100,9 +100,13 @@ def _build_tools() -> "list | None":
             ),
             FunctionDeclaration(
                 name="run_command",
-                description="Execute a shell command in the sandbox workspace directory.",
+                description=(
+                    "Run ONE command in the repository directory. No shell operators (; | & > $). "
+                    "Allowed binaries: ls, cat, grep, find, python, python3, node, npm, pip, git. "
+                    "The sandbox has no network access."
+                ),
                 parameters=obj(
-                    ("command", "STRING", "Shell command to execute."),
+                    ("command", "STRING", "Command line to execute, e.g. 'python -m compileall app'."),
                     ("timeout", "INTEGER", "Timeout in seconds. Default 60."),
                 ),
             ),
@@ -126,6 +130,10 @@ MAX_TOOL_CALLS_PER_ATTEMPT = 40
 MAX_ATTEMPTS = 3
 
 
+class RemediationUnavailableError(RuntimeError):
+    """Raised when a real LLM run is required but Gemini is not configured."""
+
+
 class RemediationAgent:
     """
     AI Remediation Agent using Google Gemini with native function calling.
@@ -135,9 +143,9 @@ class RemediationAgent:
     Uses the new google-genai SDK (not deprecated google-generativeai).
     """
 
-    def __init__(self, sandbox_id: str):
+    def __init__(self, sandbox_id: str, tools: SandboxTools | None = None, require_llm: bool = False):
         self.sandbox_id = sandbox_id
-        self.tools = SandboxTools(sandbox_id)
+        self.tools = tools or SandboxTools(sandbox_id)
         self._tool_call_log: list[ToolCallLog] = []
         self._call_sequence = 0
         self._client = None
@@ -154,6 +162,11 @@ class RemediationAgent:
                 logger.warning("No GEMINI_API_KEY set — agent will run in dry-run mode.")
         else:
             logger.warning("google-genai not installed — agent will run in dry-run mode.")
+
+        if require_llm and self._client is None:
+            raise RemediationUnavailableError(
+                "AI remediation requires GEMINI_API_KEY and the google-genai package; refusing to dry-run."
+            )
 
     # ------------------------------------------------------------------
     # Public entry point
@@ -474,8 +487,10 @@ class RemediationOrchestrator:
     shows blocking issues after MAX_ATTEMPTS, the deployment is marked FAILED.
     """
 
-    def __init__(self, sandbox_id: str):
+    def __init__(self, sandbox_id: str, tools: SandboxTools | None = None, require_llm: bool = False):
         self.sandbox_id = sandbox_id
+        self.tools = tools
+        self.require_llm = require_llm
         self.max_attempts = MAX_ATTEMPTS
 
     def remediate(
@@ -497,7 +512,7 @@ class RemediationOrchestrator:
             logger.info("Remediation attempt %d/%d for sandbox %s",
                         attempt, self.max_attempts, self.sandbox_id)
 
-            agent = RemediationAgent(self.sandbox_id)
+            agent = RemediationAgent(self.sandbox_id, tools=self.tools, require_llm=self.require_llm)
             result = agent.run(issues, analysis, attempt=attempt)
 
             if result.status in (

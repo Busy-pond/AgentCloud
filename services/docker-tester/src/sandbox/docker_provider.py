@@ -129,6 +129,7 @@ class DockerSandboxProvider(SandboxProvider):
                     raise SandboxSecurityError("Mounting docker.sock into sandbox containers is strictly forbidden.")
 
             # 4. Create and start container with explicit resource limits from SandboxConfig
+            optional_kwargs = {"user": config.run_as_user} if config.run_as_user else {}
             self._container = self.client.containers.create(
                 image=config.base_image,
                 name=container_name,
@@ -145,7 +146,9 @@ class DockerSandboxProvider(SandboxProvider):
                     "agentcloud.sandbox.id": self._sandbox_id,
                     "agentcloud.managed": "true"
                 },
-                detach=True
+                environment={"HOME": "/tmp"},
+                detach=True,
+                **optional_kwargs,
             )
 
             self._container.start()
@@ -166,8 +169,18 @@ class DockerSandboxProvider(SandboxProvider):
                 raise
             raise SandboxResourceError(f"Failed to create Docker sandbox '{self._sandbox_id}': {e}") from e
 
-    def execute(self, command: str | list[str], timeout_seconds: int | None = None) -> ExecutionResult:
-        """Execute a command inside the sandbox container with timeout enforcement."""
+    def execute(
+        self,
+        command: str | list[str],
+        timeout_seconds: int | None = None,
+        environment: dict[str, str] | None = None,
+        workdir: str | None = None,
+    ) -> ExecutionResult:
+        """Execute a command inside the sandbox container with timeout enforcement.
+
+        ``environment`` is passed to the exec call only (never persisted in the container
+        config), which is how one-shot credentials reach git without touching argv or disk.
+        """
         if not self._is_active or self._container is None:
             raise SandboxExecutionError("Cannot execute command: sandbox container is not active.")
 
@@ -182,10 +195,12 @@ class DockerSandboxProvider(SandboxProvider):
 
         def _run_exec():
             # exec_run with demux=True separates stdout and stderr streams
+            exec_kwargs = {"environment": environment} if environment else {}
             exec_res = self._container.exec_run(
                 cmd=cmd,
-                workdir="/workspace",
-                demux=True
+                workdir=workdir or "/workspace",
+                demux=True,
+                **exec_kwargs,
             )
             return exec_res
 
@@ -274,6 +289,27 @@ class DockerSandboxProvider(SandboxProvider):
             if isinstance(e, SandboxSecurityError):
                 raise
             raise SandboxResourceError(f"Failed to upload file to '{destination_path}': {e}") from e
+
+    def isolate_network(self) -> None:
+        """Disconnect the container from every network, leaving it with loopback only.
+
+        Used after cloning: the agent and analyzer never need egress, so this is what makes
+        ``restricted_egress`` actually restrictive once the repository is on disk.
+        """
+        if self._container is None:
+            return
+        try:
+            self._container.reload()
+            attached = list((self._container.attrs.get("NetworkSettings", {}).get("Networks") or {}).keys())
+        except Exception:
+            attached = []
+        if self._network is not None and self._network.name not in attached:
+            attached.append(self._network.name)
+        for name in attached:
+            try:
+                self.client.networks.get(name).disconnect(self._container, force=True)
+            except Exception:
+                pass
 
     def collect_logs(self) -> SandboxLogs:
         """Retrieve stdout and stderr logs from the container."""
