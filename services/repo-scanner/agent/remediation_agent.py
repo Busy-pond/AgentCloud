@@ -149,7 +149,12 @@ class RemediationAgent:
         else:
             logger.warning("google-genai not installed — agent will run in dry-run mode.")
 
-        if require_llm and self._client is None:
+        gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+        if require_llm and not gemini_key:
+            raise RemediationUnavailableError(
+                "AI remediation requires GEMINI_API_KEY and the google-genai package; refusing to dry-run."
+            )
+        if require_llm and self._provider is None:
             raise RemediationUnavailableError(
                 "AI remediation requires GEMINI_API_KEY and the google-genai package; refusing to dry-run."
             )

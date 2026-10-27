@@ -103,8 +103,15 @@ run_suite() {
 
   header "$label"
 
-  if [[ ! -e "${cwd}/${test_path}" ]]; then
-    warn "Path not found -- skipping: ${cwd}/${test_path}"
+  local abs_path
+  if [[ "${test_path}" = /* ]]; then
+    abs_path="${test_path}"
+  else
+    abs_path="${cwd}/${test_path}"
+  fi
+
+  if [[ ! -e "${abs_path}" ]]; then
+    warn "Path not found -- skipping: ${abs_path}"
     return
   fi
 

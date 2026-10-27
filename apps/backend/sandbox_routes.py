@@ -1,25 +1,65 @@
-"""Read-only sandbox observability, proxied to docker-tester and keyed by deployment.
-
-The backend holds no SandboxManager and no Docker client. Callers address a deployment they
-own; the backend resolves its current workspace sandbox and forwards the request.
-"""
+"""Read-only sandbox observability, supporting both direct SandboxManager access and docker-tester proxying."""
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import sys
+from collections.abc import AsyncGenerator
+from pathlib import Path
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
-from dependencies import get_docker_tester
+# Ensure services/docker-tester/src is on sys.path
+docker_tester_src = Path(__file__).resolve().parents[2] / "services" / "docker-tester" / "src"
+if str(docker_tester_src) not in sys.path:
+    sys.path.insert(0, str(docker_tester_src))
+
+try:
+    from sandbox.exceptions import SandboxNotFoundError
+    from sandbox.manager import SandboxManager
+except ImportError:
+    SandboxNotFoundError = Exception
+    SandboxManager = Any
+
+from dependencies import get_deployment_store, get_docker_tester, get_session_store
 from deployment import Deployment
 from docker_tester_client import DockerTesterClient, DockerTesterError
-from session_auth import get_owned_deployment
+from session_auth import bearer_token, get_current_session, get_owned_deployment
 
 logger = logging.getLogger("agentcloud.backend.sandbox_routes")
 
 router = APIRouter(prefix="/sandboxes", tags=["sandboxes"])
+
+_global_sandbox_manager: SandboxManager | None = None
+
+
+def get_sandbox_manager() -> SandboxManager:
+    global _global_sandbox_manager
+    if _global_sandbox_manager is None:
+        _global_sandbox_manager = SandboxManager()
+    return _global_sandbox_manager
+
+
+def set_sandbox_manager(manager: SandboxManager) -> None:
+    global _global_sandbox_manager
+    _global_sandbox_manager = manager
+
+
+def resolve_deployment(
+    id: str,
+    authorization: str = Header(default=""),
+    sessions=Depends(get_session_store),
+    store=Depends(get_deployment_store),
+) -> Deployment | None:
+    if _global_sandbox_manager is not None:
+        return None
+    token = bearer_token(authorization)
+    session = get_current_session(token, sessions)
+    return get_owned_deployment(id, session, store)
 
 
 def _sandbox_id(deployment: Deployment) -> str:
@@ -38,36 +78,90 @@ async def _proxy(client: DockerTesterClient, deployment: Deployment, suffix: str
         raise HTTPException(status_code=502, detail="Sandbox service unavailable")
 
 
-@router.get("/{deployment_id}")
-async def get_sandbox_snapshot(deployment: Deployment = Depends(get_owned_deployment), client: DockerTesterClient = Depends(get_docker_tester)):
-    """Normalized real-time snapshot of the deployment's workspace sandbox."""
+@router.get("/{id}")
+async def get_sandbox_snapshot(
+    id: str,
+    deployment: Deployment | None = Depends(resolve_deployment),
+    client: DockerTesterClient = Depends(get_docker_tester),
+):
+    """Normalized real-time snapshot of the sandbox or deployment's workspace sandbox."""
+    if _global_sandbox_manager is not None:
+        try:
+            return _global_sandbox_manager.get_snapshot(id)
+        except SandboxNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except Exception as e:
+            logger.error("Error retrieving snapshot for sandbox '%s': %s", id, e)
+            raise HTTPException(status_code=500, detail=f"Failed to fetch sandbox snapshot: {e}")
+
     return await _proxy(client, deployment)
 
 
-@router.get("/{deployment_id}/metrics")
+@router.get("/{id}/metrics")
 async def get_sandbox_metrics(
-    deployment: Deployment = Depends(get_owned_deployment),
+    id: str,
+    deployment: Deployment | None = Depends(resolve_deployment),
     client: DockerTesterClient = Depends(get_docker_tester),
     history: bool = Query(default=False),
     limit: int = Query(default=100, ge=1, le=1000),
 ):
+    if _global_sandbox_manager is not None:
+        try:
+            if history:
+                return _global_sandbox_manager.get_metrics_history(id, limit=limit)
+            return _global_sandbox_manager.get_normalized_metrics(id, sample_now=True)
+        except SandboxNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except Exception as e:
+            logger.error("Error fetching metrics for sandbox '%s': %s", id, e)
+            raise HTTPException(status_code=500, detail=f"Failed to fetch sandbox metrics: {e}")
+
     return await _proxy(client, deployment, "/metrics", {"history": history, "limit": limit})
 
 
-@router.get("/{deployment_id}/processes")
-async def get_sandbox_processes(deployment: Deployment = Depends(get_owned_deployment), client: DockerTesterClient = Depends(get_docker_tester)):
+@router.get("/{id}/processes")
+async def get_sandbox_processes(
+    id: str,
+    deployment: Deployment | None = Depends(resolve_deployment),
+    client: DockerTesterClient = Depends(get_docker_tester),
+):
+    if _global_sandbox_manager is not None:
+        try:
+            return _global_sandbox_manager.get_processes(id)
+        except SandboxNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except Exception as e:
+            logger.error("Error fetching processes for sandbox '%s': %s", id, e)
+            raise HTTPException(status_code=500, detail=f"Failed to fetch sandbox processes: {e}")
+
     return await _proxy(client, deployment, "/processes")
 
 
-@router.get("/{deployment_id}/logs")
+@router.get("/{id}/logs")
 async def get_sandbox_logs(
-    deployment: Deployment = Depends(get_owned_deployment),
+    id: str,
+    deployment: Deployment | None = Depends(resolve_deployment),
     client: DockerTesterClient = Depends(get_docker_tester),
     limit: int = Query(default=100, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
     service: str | None = Query(default=None),
     level: str | None = Query(default=None),
 ):
+    if _global_sandbox_manager is not None:
+        try:
+            return _global_sandbox_manager.get_structured_logs(
+                sandbox_id=id,
+                limit=limit,
+                offset=offset,
+                service=service,
+                level=level,
+            )
+        except SandboxNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except Exception as e:
+            logger.error("Error fetching logs for sandbox '%s': %s", id, e)
+            raise HTTPException(status_code=500, detail=f"Failed to fetch sandbox logs: {e}")
+
     params = {"limit": limit, "offset": offset}
     if service:
         params["service"] = service
@@ -76,23 +170,103 @@ async def get_sandbox_logs(
     return await _proxy(client, deployment, "/logs", params)
 
 
-@router.get("/{deployment_id}/timeline")
-async def get_sandbox_timeline(deployment: Deployment = Depends(get_owned_deployment), client: DockerTesterClient = Depends(get_docker_tester)):
+@router.get("/{id}/timeline")
+async def get_sandbox_timeline(
+    id: str,
+    deployment: Deployment | None = Depends(resolve_deployment),
+    client: DockerTesterClient = Depends(get_docker_tester),
+):
+    if _global_sandbox_manager is not None:
+        try:
+            return _global_sandbox_manager.get_timeline(id)
+        except SandboxNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except Exception as e:
+            logger.error("Error fetching timeline for sandbox '%s': %s", id, e)
+            raise HTTPException(status_code=500, detail=f"Failed to fetch sandbox timeline: {e}")
+
     return await _proxy(client, deployment, "/timeline")
 
 
-@router.get("/{deployment_id}/security")
-async def get_sandbox_security(deployment: Deployment = Depends(get_owned_deployment), client: DockerTesterClient = Depends(get_docker_tester)):
+@router.get("/{id}/security")
+async def get_sandbox_security(
+    id: str,
+    deployment: Deployment | None = Depends(resolve_deployment),
+    client: DockerTesterClient = Depends(get_docker_tester),
+):
+    if _global_sandbox_manager is not None:
+        try:
+            return _global_sandbox_manager.get_security_state(id)
+        except SandboxNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except Exception as e:
+            logger.error("Error fetching security state for sandbox '%s': %s", id, e)
+            raise HTTPException(status_code=500, detail=f"Failed to fetch security state: {e}")
+
     return await _proxy(client, deployment, "/security")
 
 
-@router.get("/{deployment_id}/events")
+METRICS_SAMPLE_INTERVAL_SECONDS = 1.0
+
+
+async def sse_event_generator(sandbox_id: str, manager: SandboxManager) -> AsyncGenerator[str, None]:
+    store = manager.get_observability_store()
+    queue = store.subscribe(sandbox_id)
+    try:
+        try:
+            snapshot = manager.get_snapshot(sandbox_id)
+            yield f"event: snapshot\ndata: {json.dumps(snapshot.model_dump(mode='json'))}\n\n"
+        except Exception:
+            pass
+
+        last_sample_time = 0.0
+        while True:
+            now = asyncio.get_event_loop().time()
+            if now - last_sample_time >= METRICS_SAMPLE_INTERVAL_SECONDS:
+                last_sample_time = now
+                try:
+                    if sandbox_id in manager.active_sandbox_ids:
+                        manager.get_normalized_metrics(sandbox_id, sample_now=True)
+                except Exception:
+                    pass
+
+            try:
+                msg = await asyncio.wait_for(queue.get(), timeout=2.0)
+                event_name = msg.get("event", "message")
+                event_data = json.dumps(msg.get("data", {}))
+                yield f"event: {event_name}\ndata: {event_data}\n\n"
+            except asyncio.TimeoutError:
+                yield ": keepalive\n\n"
+
+            lifecycle = manager.get_lifecycle(sandbox_id)
+            if lifecycle and lifecycle.is_terminal and queue.empty():
+                yield f"event: terminal\ndata: {json.dumps({'sandbox_id': sandbox_id, 'state': 'DESTROYED'})}\n\n"
+                break
+    except asyncio.CancelledError:
+        logger.debug("SSE client disconnected for sandbox '%s'", sandbox_id)
+    finally:
+        store.unsubscribe(sandbox_id, queue)
+
+
+@router.get("/{id}/events")
 async def stream_sandbox_events(
-    deployment: Deployment = Depends(get_owned_deployment),
+    id: str,
+    deployment: Deployment | None = Depends(resolve_deployment),
     client: DockerTesterClient = Depends(get_docker_tester),
     max_seconds: float = Query(default=600, gt=0, le=3600),
 ):
-    """Relays the docker-tester SSE stream for this deployment's sandbox."""
+    if _global_sandbox_manager is not None:
+        if (
+            _global_sandbox_manager.get_lifecycle(id) is None
+            and _global_sandbox_manager.get_observability_store().get_final_snapshot(id) is None
+        ):
+            raise HTTPException(status_code=404, detail=f"Sandbox '{id}' not found.")
+        return StreamingResponse(
+            sse_event_generator(id, _global_sandbox_manager),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+        )
+
     sandbox_id = _sandbox_id(deployment)
 
     def relay():

@@ -24,6 +24,7 @@ Tools
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import logging
 import os
 import shlex
@@ -37,7 +38,7 @@ WORKSPACE_PATH = "/workspace/repository"
 
 # Binaries the agent may run. The sandbox has no network after cloning, so even these
 # cannot exfiltrate anything; the allowlist keeps the agent to inspection/build tooling.
-ALLOWED_BINARIES = frozenset({"ls", "cat", "grep", "find", "python", "python3", "node", "npm", "pip", "git"})
+ALLOWED_BINARIES = frozenset({"ls", "cat", "grep", "find", "python", "python3", "node", "npm", "pip", "git", "pwd"})
 _SHELL_METACHARS = set(";|&<>`$\n\\")
 MAX_COMMAND_TIMEOUT = 120
 

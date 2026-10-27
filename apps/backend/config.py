@@ -70,6 +70,7 @@ class Settings:
     SANDBOX_IMAGE = os.getenv("SANDBOX_IMAGE", "agentcloud-analyzer-sandbox:latest")
     APPS_DOMAIN = os.getenv("APPS_DOMAIN", "localhost")
     PIPELINE_EXECUTOR = os.getenv("PIPELINE_EXECUTOR", "celery")  # celery | inline
+    USE_CELERY = _bool("USE_CELERY", PIPELINE_EXECUTOR == "celery")
 
     # Sessions & secrets
     SESSION_TTL_HOURS = int(os.getenv("SESSION_TTL_HOURS", "24"))
