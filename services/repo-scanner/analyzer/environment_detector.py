@@ -24,7 +24,7 @@ from typing import Optional
 # Patterns
 # ---------------------------------------------------------------------------
 
-_ENV_LINE_RE = re.compile(r"^([A-Z][A-Z0-9_]{0,99})\s*=\s*(.*)?$", re.MULTILINE)
+_ENV_LINE_RE = re.compile(r"^([A-Z][A-Z0-9_]{0,99})[ \t]*=[ \t]*(.*)$", re.MULTILINE)
 
 # Source-code inline references
 _PYTHON_GETENV_RE = re.compile(r'os\.(?:getenv|environ\.get)\s*\(\s*["\']([A-Z][A-Z0-9_]{0,99})["\']')

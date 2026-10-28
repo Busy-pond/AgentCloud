@@ -14,11 +14,18 @@ class DockerTesterError(RuntimeError):
 
 
 class DockerTesterClient:
-    def __init__(self, base_url: str | None, token: str, transport: httpx.BaseTransport | None = None, timeout: float = 120.0) -> None:
+    def __init__(
+        self,
+        base_url: str | None,
+        token: str,
+        transport: httpx.BaseTransport | None = None,
+        timeout: float = 120.0,
+        client: httpx.Client | None = None,
+    ) -> None:
         if not base_url:
             raise DockerTesterError("DOCKER_TESTER_URL is not configured")
         self.base_url = base_url.rstrip("/")
-        self._client = httpx.Client(
+        self._client = client or httpx.Client(
             base_url=self.base_url,
             headers={"Authorization": f"Bearer {token}"} if token else {},
             timeout=httpx.Timeout(timeout, connect=10.0),
