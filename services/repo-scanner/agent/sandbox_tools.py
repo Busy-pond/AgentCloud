@@ -186,12 +186,17 @@ class SandboxTools:
         """
         Replace the first occurrence of `target` string with `replacement` in a file.
         Uses Python inside the sandbox for reliable unicode handling.
+        Fails (rather than silently writing the file back unchanged) when
+        `target` does not occur in the file, so the model learns its edit
+        did not apply.
         """
         abs_path = f"{WORKSPACE_PATH}/{path}"
         result = self._exec([
             "python3", "-c",
-            f"p=open('{abs_path}','r',encoding='utf-8').read();"
-            f"open('{abs_path}','w',encoding='utf-8').write(p.replace({repr(target)},{repr(replacement)},1))"
+            f"import sys;p=open('{abs_path}','r',encoding='utf-8').read();"
+            f"t={repr(target)};"
+            f"sys.exit('target text not found in file; read_file it and copy the exact text') if t not in p else "
+            f"open('{abs_path}','w',encoding='utf-8').write(p.replace(t,{repr(replacement)},1))"
         ])
         if result.returncode != 0:
             raise SandboxToolError(f"modify_file failed for '{path}': {result.stderr}")

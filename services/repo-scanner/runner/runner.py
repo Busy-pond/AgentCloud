@@ -77,6 +77,8 @@ class RunResult:
     start_step: StepResult | None   # the attempt to launch the application
     health_ok: bool = False         # did the process survive the health window?
     error_summary: str = ""         # concise reason if health_ok is False
+    discovery: dict[str, Any] | None = None  # AI entry-point discovery record, if it ran
+    verification: str = ""          # how health_ok was established
 
     @property
     def succeeded(self) -> bool:
@@ -97,8 +99,16 @@ class RunResult:
             f"Language: {self.analysis.get('languages', [])}",
             f"Framework: {self._framework()}",
             f"Application type: {self.analysis.get('application_type', 'unknown')}",
-            "",
         ]
+        plan = (self.discovery or {}).get("plan")
+        if plan:
+            lines.append(
+                f"Discovered workload: {plan.get('workload_type')} "
+                f"(port={plan.get('port')}) from {plan.get('evidence')}"
+            )
+        if self.verification:
+            lines.append(f"Verification: {self.verification}")
+        lines.append("")
 
         for i, step in enumerate(self.build_steps, 1):
             status = "OK" if step.succeeded else "FAIL"

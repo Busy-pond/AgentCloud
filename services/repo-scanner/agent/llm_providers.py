@@ -131,6 +131,26 @@ TOOLS_SCHEMA = [
                 "properties": {}
             }
         }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "submit_run_plan",
+            "description": "Discovery only: submit how this repository should be built and started, with the repository files that prove it. Use workload_type 'unsupported' or 'ambiguous' when it cannot be run safely or its purpose is unclear.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "workload_type": {"type": "string", "description": "One of: web, tcp, udp, worker, cli, unsupported, ambiguous."},
+                    "start_command": {"type": "string", "description": "Single shell command run from the repository root, e.g. 'cd server && python server.py'. Empty for unsupported/ambiguous."},
+                    "build_commands": {"type": "string", "description": "Install/build commands, one per line. May be empty."},
+                    "port": {"type": "integer", "description": "Port the web/tcp/udp service listens on. 0 if none."},
+                    "evidence": {"type": "string", "description": "Repository file paths you read that justify the plan, one per line."},
+                    "explanation": {"type": "string", "description": "Why the evidence supports this plan, or why the repository cannot be run."},
+                    "expected_output": {"type": "string", "description": "Optional text the program prints when it works (used for worker/cli checks)."}
+                },
+                "required": ["workload_type", "evidence", "explanation"]
+            }
+        }
     }
 ]
 
@@ -148,11 +168,14 @@ class ProviderAdapter:
         raise NotImplementedError
 
 class GeminiProvider(ProviderAdapter):
-    def __init__(self, api_key: str):
+    def __init__(self, api_key: str, model_name: str | None = None):
         from google import genai
         from google.genai import types as genai_types
         self.client = genai.Client(api_key=api_key)
-        self.model_name = "gemini-2.5-flash"
+        self.model_name = model_name or os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+        self.messages: List[Dict[str, Any]] = []
+        
+        logger.info("Active LLM Provider: GeminiProvider | Model: %s", self.model_name)
         
         self.tools = []
         Schema = genai_types.Schema
@@ -177,6 +200,17 @@ class GeminiProvider(ProviderAdapter):
             
         self.tools = [Tool(function_declarations=funcs)]
         self.chat = None
+
+    def verify_connectivity(self) -> None:
+        """Verify Gemini authentication and connectivity. Fails immediately on error."""
+        try:
+            self.client.models.generate_content(
+                model=self.model_name,
+                contents="ping"
+            )
+        except Exception as e:
+            logger.error("Gemini authentication/connectivity verification failed: %s", e)
+            raise RuntimeError(f"Gemini authentication or connectivity failed: {e}") from e
         
     def _execute_with_retry(self, action):
         max_retries = 5
@@ -196,6 +230,11 @@ class GeminiProvider(ProviderAdapter):
                     
     def send_message(self, user_prompt: str, system_prompt: str = "") -> List[FunctionCall]:
         from google.genai import types as genai_types
+        self.messages = []
+        if system_prompt:
+            self.messages.append({"role": "system", "content": system_prompt})
+        self.messages.append({"role": "user", "content": user_prompt})
+
         self.chat = self.client.chats.create(
             model=self.model_name,
             config=genai_types.GenerateContentConfig(
@@ -204,17 +243,34 @@ class GeminiProvider(ProviderAdapter):
             )
         )
         response = self._execute_with_retry(lambda: self.chat.send_message(user_prompt))
+        text_content = ""
+        try:
+            text_content = response.text or ""
+        except Exception:
+            pass
+        self.messages.append({"role": "assistant", "content": text_content})
         return self._parse_response(response)
         
     def send_tool_results(self, tool_results: List[Dict[str, Any]]) -> List[FunctionCall]:
         from google.genai import types as genai_types
         parts = []
         for tr in tool_results:
+            self.messages.append({
+                "role": "tool",
+                "tool_call_id": tr["id"],
+                "content": str(tr["result"])
+            })
             parts.append(genai_types.Part.from_function_response(
                 name=tr["name"],
                 response={"result": tr["result"]}
             ))
         response = self._execute_with_retry(lambda: self.chat.send_message(parts))
+        text_content = ""
+        try:
+            text_content = response.text or ""
+        except Exception:
+            pass
+        self.messages.append({"role": "assistant", "content": text_content})
         return self._parse_response(response)
         
     def _parse_response(self, response) -> List[FunctionCall]:
@@ -296,6 +352,26 @@ class OpenAIProvider(ProviderAdapter):
                 calls.append(FunctionCall(id=tc.id, name=tc.function.name, args=args))
         return calls
 
+def _decode_json_stream(text: str) -> List[Any]:
+    """Decode every top-level JSON object/array in ``text``, skipping prose and fences."""
+    decoder = json.JSONDecoder()
+    items: List[Any] = []
+    pos = 0
+    while True:
+        starts = [i for i in (text.find("{", pos), text.find("[", pos)) if i != -1]
+        if not starts:
+            break
+        start = min(starts)
+        try:
+            obj, end = decoder.raw_decode(text, start)
+        except json.JSONDecodeError:
+            pos = start + 1
+            continue
+        items.extend(obj if isinstance(obj, list) else [obj])
+        pos = end
+    return items
+
+
 class OllamaProvider(OpenAIProvider):
     """
     Local Ollama inference via the OpenAI-compatible REST API.
@@ -322,6 +398,11 @@ class OllamaProvider(OpenAIProvider):
     ------------------------------------------
     OLLAMA_BASE_URL  — defaults to ``http://localhost:11434/v1``
     OLLAMA_MODEL     — defaults to ``qwen2.5-coder:7b``
+    OLLAMA_TIMEOUT   — seconds per request, defaults to ``180``
+    OLLAMA_TEMPERATURE — sampling temperature, defaults to ``0.2``
+    OLLAMA_MAX_TOKENS — reply cap, defaults to ``2048``.  Small context
+                       windows plus context-shift can otherwise let a model
+                       generate indefinitely and stall the agent.
     """
 
     def __init__(self) -> None:
@@ -329,6 +410,11 @@ class OllamaProvider(OpenAIProvider):
         model    = os.getenv("OLLAMA_MODEL",    "qwen2.5-coder:7b")
         # OpenAI client requires a non-empty api_key; Ollama ignores its value
         super().__init__(api_key="ollama", base_url=base_url, model_name=model)
+        self.client = self.client.with_options(
+            timeout=float(os.getenv("OLLAMA_TIMEOUT", "180")), max_retries=0)
+        self.max_tokens = int(os.getenv("OLLAMA_MAX_TOKENS", "2048"))
+        # Low temperature: repairs should be repeatable (FlakiDock runs at 0)
+        self.temperature = float(os.getenv("OLLAMA_TEMPERATURE", "0.2"))
         logger.info("OllamaProvider: model=%s  url=%s", model, base_url)
 
     # ------------------------------------------------------------------
@@ -351,6 +437,8 @@ class OllamaProvider(OpenAIProvider):
             model=self.model_name,
             messages=self.messages,
             tools=TOOLS_SCHEMA,
+            max_tokens=self.max_tokens,
+            temperature=self.temperature,
         ))
 
         msg = response.choices[0].message
@@ -374,6 +462,11 @@ class OllamaProvider(OpenAIProvider):
 
         Array of calls (future-proofing)::
             [{"name": "list_files", "arguments": {"path": "."}}, ...]
+
+        Several objects one after another (qwen2.5-coder does this, often
+        one per line, sometimes inside ```json fences)::
+            {"name": "search_files", ...}
+            {"name": "read_file", ...}
         """
         # Prefer structured tool_calls if the model ever starts using them
         if msg.tool_calls:
@@ -386,9 +479,11 @@ class OllamaProvider(OpenAIProvider):
         try:
             parsed = json.loads(content)
         except json.JSONDecodeError:
-            # Plain text reply — no tool call intended
-            logger.debug("OllamaProvider: non-JSON content, treating as plain text")
-            return []
+            parsed = _decode_json_stream(content)
+            if not parsed:
+                # Plain text reply — no tool call intended
+                logger.debug("OllamaProvider: non-JSON content, treating as plain text")
+                return []
 
         # Normalise to a list so we can handle both shapes uniformly
         if isinstance(parsed, dict):
@@ -396,6 +491,8 @@ class OllamaProvider(OpenAIProvider):
 
         calls: List[FunctionCall] = []
         for i, item in enumerate(parsed):
+            if not isinstance(item, dict):
+                continue
             name = item.get("name") or item.get("function", {}).get("name", "")
             args = item.get("arguments") or item.get("parameters") or {}
             if not name:
@@ -437,6 +534,8 @@ class OllamaProvider(OpenAIProvider):
             model=self.model_name,
             messages=self.messages,
             tools=TOOLS_SCHEMA,
+            max_tokens=self.max_tokens,
+            temperature=self.temperature,
         ))
 
         msg = response.choices[0].message
@@ -446,7 +545,36 @@ class OllamaProvider(OpenAIProvider):
 
 
 def get_provider() -> Optional[ProviderAdapter]:
-    # Priority: explicit cloud keys first, then local Ollama as fallback
+    provider_override = os.getenv("LLM_PROVIDER", "").strip().lower()
+
+    if provider_override == "gemini":
+        api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+        if not api_key:
+            raise RuntimeError("LLM_PROVIDER is set to 'gemini', but neither GEMINI_API_KEY nor GOOGLE_API_KEY is configured.")
+        provider = GeminiProvider(api_key=api_key)
+        provider.verify_connectivity()
+        return provider
+
+    if provider_override == "openai":
+        api_key = os.getenv("OPENAI_API_KEY")
+        if not api_key:
+            raise RuntimeError("LLM_PROVIDER is set to 'openai', but OPENAI_API_KEY is not configured.")
+        logger.info("Using OpenAIProvider")
+        return OpenAIProvider(
+            api_key=api_key,
+            model_name=os.getenv("OPENAI_MODEL", "gpt-4o"),
+        )
+
+    if provider_override == "ollama":
+        logger.info("Using OllamaProvider")
+        return OllamaProvider()
+
+    # Priority if LLM_PROVIDER is not explicitly specified:
+    if os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"):
+        api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+        provider = GeminiProvider(api_key=api_key)
+        return provider
+
     if os.getenv("OPENAI_API_KEY"):
         logger.info("Using OpenAIProvider")
         return OpenAIProvider(
@@ -460,10 +588,6 @@ def get_provider() -> Optional[ProviderAdapter]:
             base_url="https://api.groq.com/openai/v1",
             model_name=os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b"),
         )
-    if os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"):
-        api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
-        logger.info("Using GeminiProvider")
-        return GeminiProvider(api_key=api_key)
     # Local fallback — try Ollama if it's reachable
     try:
         import urllib.request as _ureq

@@ -72,6 +72,8 @@ def record(
         ],
         "start_command": run_result.start_step.command if run_result.start_step else None,
         "health_ok": run_result.health_ok,
+        "verification": getattr(run_result, "verification", ""),
+        "discovery": getattr(run_result, "discovery", None),
         "tool_calls": [
             {
                 "seq": t.sequence,

@@ -29,3 +29,8 @@ WORKDIR /workspace
 
 # Keep the container alive so SandboxManager can exec commands into it.
 CMD ["sleep", "infinity"]
+
+RUN apt-get update -q && apt-get install -y --no-install-recommends git curl \
+    && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+    && apt-get install -y nodejs \
+    && rm -rf /var/lib/apt/lists/*
