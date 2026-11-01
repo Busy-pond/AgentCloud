@@ -682,7 +682,7 @@ export default function FixesPage() {
     <Suspense
       fallback={
         <div className="min-h-screen flex items-center justify-center bg-[#080b14] text-white">
-          Loading AI fixes...
+          Loading fixes...
         </div>
       }
     >
@@ -690,3 +690,6 @@ export default function FixesPage() {
     </Suspense>
   );
 }
+
+
+

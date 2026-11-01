@@ -2,6 +2,7 @@
 "use client";
 
 import Link from "next/link";
+import { Suspense } from "react";
 import { usePathname } from "next/navigation";
 
 const links = [
@@ -10,11 +11,18 @@ const links = [
   { label: "About", href: "/about" },
 ];
 
-export default function Navbar() {
+function NavbarContent() {
   const pathname = usePathname();
+
+  const isActive = (href: string) =>
+    href === "/"
+      ? pathname === "/"
+      : pathname === href || pathname.startsWith(`${href}/`);
 
   return (
     <nav className="relative z-50 mt-5 grid min-h-[78px] grid-cols-[1fr_auto_1fr] items-center rounded-[22px] border border-white/[0.09] bg-[#0e1014]/90 px-5 backdrop-blur-xl sm:px-8">
+
+      {/* Logo */}
       <Link href="/" className="flex w-fit items-center gap-3">
         <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/[0.09] bg-white/[0.04] text-xl text-[#a5b4fc] transition-all duration-300 hover:border-[#a5b4fc]/40 hover:bg-[#a5b4fc]/10">
           ◈
@@ -24,13 +32,10 @@ export default function Navbar() {
         </span>
       </Link>
 
+      {/* Main navigation */}
       <div className="hidden w-[360px] grid-cols-3 items-center md:grid">
         {links.map((item) => {
-          const active =
-            item.href === "/"
-              ? pathname === "/"
-              : pathname === item.href ||
-                pathname.startsWith(`${item.href}/`);
+          const active = isActive(item.href);
 
           return (
             <Link
@@ -55,25 +60,21 @@ export default function Navbar() {
         })}
       </div>
 
-      <div className="flex justify-end">
+      {/* Get started */}
+      <div className="flex items-center justify-end">
         <Link
-          href="/projects/new"
-          className="group inline-flex items-center gap-2 rounded-full bg-white px-4 py-3 font-serif text-sm font-semibold text-[#090a0d] transition-all duration-300 hover:-translate-y-0.5 hover:bg-[#dce3ff] sm:gap-3 sm:px-6 sm:py-3.5 sm:text-[15px]"
+          href="/login"
+          className="rounded-full bg-white px-4 py-3 font-serif text-xs font-semibold text-[#090a0d] transition-all duration-300 hover:-translate-y-0.5 hover:bg-[#dce3ff] sm:px-5 sm:text-sm"
         >
-          New project
-          <span className="transition-transform duration-300 group-hover:translate-x-1 group-hover:-translate-y-0.5">
-            ↗
-          </span>
+          Get started
+          <span className="ml-1">↗</span>
         </Link>
       </div>
 
+      {/* Mobile navigation */}
       <div className="col-span-3 grid grid-cols-3 border-t border-white/[0.07] py-2 md:hidden">
         {links.map((item) => {
-          const active =
-            item.href === "/"
-              ? pathname === "/"
-              : pathname === item.href ||
-                pathname.startsWith(`${item.href}/`);
+          const active = isActive(item.href);
 
           return (
             <Link
@@ -89,5 +90,17 @@ export default function Navbar() {
         })}
       </div>
     </nav>
+  );
+}
+
+export default function Navbar() {
+  return (
+    <Suspense
+      fallback={
+        <div className="relative z-50 mt-5 min-h-[78px] rounded-[22px] border border-white/[0.09] bg-[#0e1014]/90" />
+      }
+    >
+      <NavbarContent />
+    </Suspense>
   );
 }

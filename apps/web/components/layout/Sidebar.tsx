@@ -2,6 +2,7 @@
 "use client";
 
 import Link from "next/link";
+import { Suspense } from "react";
 import { usePathname } from "next/navigation";
 
 const navigation = [
@@ -36,12 +37,11 @@ const navigation = [
   },
 ];
 
-export default function Sidebar() {
+function SidebarContent() {
   const pathname = usePathname();
 
   return (
     <aside className="fixed left-0 top-0 z-50 flex h-screen w-[88px] flex-col items-center border-r border-white/[0.08] bg-[#090d18] py-5">
-      {/* Logo */}
       <Link
         href="/"
         aria-label="AgentCloud home"
@@ -52,10 +52,8 @@ export default function Sidebar() {
         </span>
       </Link>
 
-      {/* Divider */}
       <div className="mt-6 h-px w-10 bg-white/[0.08]" />
 
-      {/* Navigation */}
       <nav className="mt-10 flex flex-1 flex-col items-center gap-5">
         {navigation.map((item) => {
           const active =
@@ -85,7 +83,6 @@ export default function Sidebar() {
                 </span>
               </Link>
 
-              {/* Tooltip */}
               <span className="pointer-events-none absolute left-[62px] top-1/2 z-50 -translate-y-1/2 translate-x-1 whitespace-nowrap rounded-lg border border-white/10 bg-[#151922] px-3 py-2 font-serif text-xs text-white opacity-0 shadow-xl transition-all duration-200 group-hover:translate-x-0 group-hover:opacity-100">
                 {item.label}
               </span>
@@ -94,7 +91,6 @@ export default function Sidebar() {
         })}
       </nav>
 
-      {/* Profile */}
       <div className="group relative">
         <div className="flex h-11 w-11 items-center justify-center rounded-full border border-[#899bff]/30 bg-[#899bff]/10 font-serif text-sm font-semibold text-[#a5b4fc]">
           A
@@ -105,5 +101,17 @@ export default function Sidebar() {
         </span>
       </div>
     </aside>
+  );
+}
+
+export default function Sidebar() {
+  return (
+    <Suspense
+      fallback={
+        <aside className="fixed left-0 top-0 z-50 h-screen w-[88px] border-r border-white/[0.08] bg-[#090d18]" />
+      }
+    >
+      <SidebarContent />
+    </Suspense>
   );
 }

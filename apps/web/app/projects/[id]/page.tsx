@@ -1,6 +1,4 @@
-﻿
 "use client";
-
 import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -24,13 +22,7 @@ type ScanIssue = {
   code: string;
 };
 
-const filters: FilterType[] = [
-  "All",
-  "Critical",
-  "High",
-  "Medium",
-  "Low",
-];
+const filters: FilterType[] = ["All", "Critical", "High", "Medium", "Low"];
 
 const statusStyles: Record<Project["status"], string> = {
   Deployed: "border-emerald-400/20 bg-emerald-400/10 text-emerald-300",
@@ -45,7 +37,6 @@ const severityStyles: Record<Severity, string> = {
   Low: "border-sky-400/20 bg-sky-400/10 text-sky-300",
 };
 
-// Frontend sample findings for interface preview.
 const frontendIssues: ScanIssue[] = [
   {
     id: 1,
@@ -116,7 +107,6 @@ return projects.json();`,
   },
 ];
 
-// Separate backend sample findings for interface preview.
 const backendIssues: ScanIssue[] = [
   {
     id: 11,
@@ -215,7 +205,7 @@ function RepositoryCard({
     <div className="rounded-2xl border border-white/[0.09] bg-[#0e1014] p-5">
       <div className="flex items-center justify-between">
         <p className="font-serif text-base text-white">{title}</p>
-        <span className="text-lg text-[#a5b4fc]">âŒ˜</span>
+        <span className="text-lg text-[#a5b4fc]">⌘</span>
       </div>
 
       {url ? (
@@ -229,7 +219,7 @@ function RepositoryCard({
             rel="noreferrer"
             className="mt-5 inline-flex items-center gap-2 text-xs text-[#a5b4fc] transition hover:text-white"
           >
-            Open repository â†—
+            Open repository ↗
           </a>
         </>
       ) : (
@@ -243,16 +233,14 @@ function RepositoryCard({
 
 function ProjectDetailsContent() {
   const params = useParams<{ id: string }>();
+  const projectId = params.id;
 
   const [project, setProject] = useState<Project | null>(null);
   const [loaded, setLoaded] = useState(false);
 
   const [activeRepository, setActiveRepository] =
     useState<RepositoryType>("frontend");
-
-  const [activeFilter, setActiveFilter] =
-    useState<FilterType>("All");
-
+  const [activeFilter, setActiveFilter] = useState<FilterType>("All");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedIssue, setSelectedIssue] = useState<number | null>(null);
 
@@ -266,11 +254,11 @@ function ProjectDetailsContent() {
 
   useEffect(() => {
     const allProjects = getProjects();
-    const found = allProjects.find((item) => item.id === params.id);
+    const found = allProjects.find((item) => item.id === projectId);
 
     setProject(found ?? null);
     setLoaded(true);
-  }, [params.id]);
+  }, [projectId]);
 
   const repositories = useMemo(
     () => [
@@ -304,14 +292,12 @@ function ProjectDetailsContent() {
     }
   }, [availableRepositories, activeRepository]);
 
-  const currentRepository = repositories.find(
-    (repo) => repo.id === activeRepository
-  ) ?? repositories[0];
+  const currentRepository =
+    repositories.find((repo) => repo.id === activeRepository) ??
+    repositories[0];
 
   const currentIssues =
-    activeRepository === "frontend"
-      ? frontendIssues
-      : backendIssues;
+    activeRepository === "frontend" ? frontendIssues : backendIssues;
 
   const filteredIssues = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -331,7 +317,6 @@ function ProjectDetailsContent() {
     });
   }, [currentIssues, activeFilter, searchQuery]);
 
-  // Keep the selected issue valid when the repository or filters change.
   useEffect(() => {
     if (filteredIssues.length === 0) {
       setSelectedIssue(null);
@@ -351,22 +336,19 @@ function ProjectDetailsContent() {
     (issue) => issue.id === selectedIssue
   );
 
-  const issueCounts = useMemo(() => {
-    return {
+  const issueCounts = useMemo(
+    () => ({
       Critical: currentIssues.filter(
         (issue) => issue.severity === "Critical"
       ).length,
-      High: currentIssues.filter(
-        (issue) => issue.severity === "High"
-      ).length,
+      High: currentIssues.filter((issue) => issue.severity === "High").length,
       Medium: currentIssues.filter(
         (issue) => issue.severity === "Medium"
       ).length,
-      Low: currentIssues.filter(
-        (issue) => issue.severity === "Low"
-      ).length,
-    };
-  }, [currentIssues]);
+      Low: currentIssues.filter((issue) => issue.severity === "Low").length,
+    }),
+    [currentIssues]
+  );
 
   const startScan = () => {
     if (isScanning || !currentRepository.url) return;
@@ -435,7 +417,7 @@ function ProjectDetailsContent() {
             href="/projects"
             className="inline-flex items-center gap-2 font-serif text-sm text-[#c3c9d8] transition hover:text-white"
           >
-            <span>â†</span>
+            <span>←</span>
             All projects
           </Link>
 
@@ -444,7 +426,7 @@ function ProjectDetailsContent() {
               href={`/projects/${project.id}/settings`}
               className="rounded-full border border-white/10 px-5 py-2.5 font-serif text-sm text-white transition hover:border-[#a5b4fc]/50 hover:bg-white/[0.04]"
             >
-              Settings <span className="ml-1 text-[#a5b4fc]">â†—</span>
+              Settings <span className="ml-1 text-[#a5b4fc]">↗</span>
             </Link>
           )}
         </div>
@@ -472,12 +454,11 @@ function ProjectDetailsContent() {
               href="/projects"
               className="mt-8 rounded-full bg-white px-6 py-3 font-serif text-sm font-semibold text-black transition hover:bg-[#dce3ff]"
             >
-              Back to projects â†—
+              Back to projects ↗
             </Link>
           </div>
         ) : (
           <>
-            {/* Project header */}
             <section className="pb-10 pt-16 sm:pt-20">
               <div className="mb-7 inline-flex items-center gap-3 rounded-full border border-white/10 bg-white/[0.035] px-5 py-3 font-serif text-xs tracking-[0.16em] text-[#c3c9d8]">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#a5b4fc]" />
@@ -497,26 +478,26 @@ function ProjectDetailsContent() {
                   </h1>
 
                   <p className="mt-6 max-w-2xl font-serif text-base leading-8 text-[#a0a7b5]">
-                    {project.description || "Your project workspace and repository analysis."}
+                    {project.description ||
+                      "Your project workspace and repository analysis."}
                   </p>
                 </div>
 
                 <span
                   className={`inline-flex w-fit items-center gap-2 rounded-full border px-4 py-2.5 font-serif text-xs ${statusStyles[project.status]}`}
                 >
-                  <span>â—</span>
+                  <span>●</span>
                   {project.status}
                 </span>
               </div>
             </section>
 
-            {/* Scanner status and action */}
             <section className="mb-8 rounded-[22px] border border-[#899bff]/20 bg-[#111522]/80 p-6 sm:p-8">
               <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
                 <div className="max-w-2xl">
                   <div className="flex items-center gap-3">
                     <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#899bff]/20 bg-[#899bff]/10 text-xl text-[#a5b4fc]">
-                      âŒ•
+                      ⌕
                     </span>
                     <SectionLabel>CODEBASE ANALYSIS</SectionLabel>
                   </div>
@@ -553,9 +534,9 @@ function ProjectDetailsContent() {
                         Scanning...
                       </>
                     ) : scanCompleted ? (
-                      "Rescan Repository â†»"
+                      "Rescan Repository ↻"
                     ) : (
-                      "Scan Repository â†—"
+                      "Scan Repository ↗"
                     )}
                   </button>
 
@@ -594,7 +575,6 @@ function ProjectDetailsContent() {
               </div>
             </section>
 
-            {/* Repository selection */}
             <section className="mb-12">
               <div className="mb-5">
                 <SectionLabel>SOURCE CODE</SectionLabel>
@@ -630,13 +610,12 @@ function ProjectDetailsContent() {
                     href={`/projects/${project.id}/settings`}
                     className="mt-5 inline-flex rounded-full border border-[#899bff]/30 px-5 py-3 font-serif text-xs text-[#c7ceff] transition hover:bg-[#899bff]/10"
                   >
-                    Manage project settings â†—
+                    Manage project settings ↗
                   </Link>
                 </div>
               )}
             </section>
 
-            {/* Findings overview */}
             {hasRepositories && (
               <>
                 <section className="mb-12">
@@ -681,7 +660,6 @@ function ProjectDetailsContent() {
                   </div>
                 </section>
 
-                {/* Repository scanner */}
                 <section className="mb-12">
                   <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
                     <div>
@@ -700,7 +678,6 @@ function ProjectDetailsContent() {
                     </span>
                   </div>
 
-                  {/* Repository tabs */}
                   {availableRepositories.length > 1 && (
                     <div className="mb-5 flex flex-wrap gap-2">
                       {availableRepositories.map((repo) => (
@@ -720,7 +697,6 @@ function ProjectDetailsContent() {
                   )}
 
                   <div className="overflow-hidden rounded-[22px] border border-white/[0.09] bg-[#0e1014]">
-                    {/* Toolbar */}
                     <div className="flex flex-col gap-4 border-b border-white/[0.08] p-5 lg:flex-row lg:items-center lg:justify-between">
                       <div>
                         <p className="font-serif text-sm font-medium text-white">
@@ -733,7 +709,7 @@ function ProjectDetailsContent() {
 
                       <div className="relative w-full lg:max-w-xs">
                         <span className="absolute left-4 top-1/2 -translate-y-1/2 text-[#737d90]">
-                          âŒ•
+                          ⌕
                         </span>
                         <input
                           type="text"
@@ -747,7 +723,6 @@ function ProjectDetailsContent() {
                       </div>
                     </div>
 
-                    {/* Severity filters */}
                     <div className="flex flex-wrap gap-2 border-b border-white/[0.08] px-5 py-4">
                       {filters.map((filter) => (
                         <button
@@ -769,7 +744,6 @@ function ProjectDetailsContent() {
                       ))}
                     </div>
 
-                    {/* Issue list and details */}
                     <div className="grid lg:grid-cols-[0.95fr_1.05fr]">
                       <div className="border-b border-white/[0.08] lg:border-b-0 lg:border-r">
                         <div className="flex items-center justify-between px-5 py-4">
@@ -785,7 +759,7 @@ function ProjectDetailsContent() {
                           {filteredIssues.length === 0 ? (
                             <div className="px-5 py-12 text-center">
                               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full border border-white/10 bg-white/[0.03] text-xl text-[#a5b4fc]">
-                                âœ“
+                                ✓
                               </div>
                               <p className="mt-4 font-serif text-sm font-medium text-white">
                                 No matching issues found
@@ -833,7 +807,7 @@ function ProjectDetailsContent() {
                                     {issue.category}
                                   </span>
                                   <span className="font-serif text-xs text-[#a5b4fc]">
-                                    View details â†’
+                                    View details →
                                   </span>
                                 </div>
                               </button>
@@ -842,7 +816,6 @@ function ProjectDetailsContent() {
                         </div>
                       </div>
 
-                      {/* Issue details */}
                       <div className="min-h-[400px] p-5 sm:p-7">
                         {selectedIssueData ? (
                           <>
@@ -908,16 +881,14 @@ function ProjectDetailsContent() {
                               href={`/projects/${project.id}/fixes`}
                               className="mt-6 inline-flex items-center gap-2 font-serif text-xs text-[#a5b4fc] transition hover:text-white"
                             >
-                              Explore AI fixes for this issue â†’
+                              Explore AI fixes for this issue →
                             </Link>
                           </>
                         ) : (
                           <div className="flex min-h-[350px] items-center justify-center text-center">
-                            <div>
-                              <p className="font-serif text-sm text-[#929aaa]">
-                                Select an issue to inspect its details.
-                              </p>
-                            </div>
+                            <p className="font-serif text-sm text-[#929aaa]">
+                              Select an issue to inspect its details.
+                            </p>
                           </div>
                         )}
                       </div>
@@ -927,7 +898,6 @@ function ProjectDetailsContent() {
               </>
             )}
 
-            {/* AI fixes next step */}
             <section className="rounded-[22px] border border-[#899bff]/20 bg-gradient-to-br from-[#111522] to-[#0e1014] p-6 sm:p-8">
               <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
                 <div className="max-w-2xl">
@@ -950,7 +920,7 @@ function ProjectDetailsContent() {
                   className="inline-flex w-fit shrink-0 items-center gap-3 rounded-full bg-white px-7 py-4 font-serif text-sm font-semibold text-black transition hover:bg-[#dce3ff]"
                 >
                   Explore AI fixes
-                  <span>â†—</span>
+                  <span>↗</span>
                 </Link>
               </div>
             </section>
@@ -959,14 +929,13 @@ function ProjectDetailsContent() {
 
         <footer className="mt-16 border-t border-white/[0.08] pt-6">
           <p className="font-serif text-xs text-[#687182]">
-            AgentCloud â€” Build. Analyze. Deploy. All in one place.
+            AgentCloud — Build. Analyze. Deploy. All in one place.
           </p>
         </footer>
       </div>
     </main>
   );
 }
-
 export default function ProjectDetailsPage() {
   return (
     <Suspense

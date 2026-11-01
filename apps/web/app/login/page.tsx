@@ -122,9 +122,12 @@ export default function LoginPage() {
                     Password
                   </label>
 
-                  <span className="font-serif text-xs text-[#737d90]">
+                  <Link
+                    href="/forgot-password"
+                    className="font-serif text-xs text-[#737d90] transition hover:text-[#a5b4fc]"
+                  >
                     Forgot password?
-                  </span>
+                  </Link>
                 </div>
 
                 <div className="relative mt-2">
