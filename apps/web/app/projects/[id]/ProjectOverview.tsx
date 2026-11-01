@@ -117,16 +117,17 @@ export default function ProjectOverviewClient() {
     );
   }
 
-  const projectStatus = project.status;
-
-  function getStepStatus(index: number) {
-    if (projectStatus === "Failed") {
+  function getStepStatus(
+    index: number,
+    status: Project["status"]
+  ) {
+    if (status === "Failed") {
       if (index === 0) return "Completed";
       if (index === 1) return "Failed";
       return "Pending";
     }
 
-    if (projectStatus === "Processing") {
+    if (status === "Processing") {
       if (index < 2) return "Completed";
       if (index === 2) return "Processing";
       return "Pending";
@@ -135,16 +136,18 @@ export default function ProjectOverviewClient() {
     return "Completed";
   }
 
-  function getDeploymentButtonText() {
+  function getDeploymentButtonText(
+    status: Project["status"]
+  ) {
     if (isUpdating) {
       return "Deploying...";
     }
 
-    if (projectStatus === "Failed") {
+    if (status === "Failed") {
       return "Retry Deployment";
     }
 
-    if (projectStatus === "Deployed") {
+    if (status === "Deployed") {
       return "Redeploy";
     }
 
@@ -156,6 +159,7 @@ export default function ProjectOverviewClient() {
       <Sidebar />
 
       <section className="flex-1 p-8 overflow-auto">
+        {/* Back */}
         <Link
           href="/projects"
           className="text-sm text-slate-400 hover:text-white transition"
@@ -163,6 +167,7 @@ export default function ProjectOverviewClient() {
           ← Back to Projects
         </Link>
 
+        {/* Project Header */}
         <div className="mt-6 flex items-start justify-between">
           <div>
             <div className="flex items-center gap-3">
@@ -200,6 +205,7 @@ export default function ProjectOverviewClient() {
           </Link>
         </div>
 
+        {/* Repositories */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 mt-8">
           <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
             <p className="text-sm text-slate-400">
@@ -230,6 +236,7 @@ export default function ProjectOverviewClient() {
           </div>
         </div>
 
+        {/* Deployment Workflow */}
         <div className="mt-8">
           <h2 className="text-xl font-semibold">
             Deployment Workflow
@@ -242,7 +249,10 @@ export default function ProjectOverviewClient() {
 
           <div className="mt-5 space-y-4">
             {deploymentSteps.map((step, index) => {
-              const status = getStepStatus(index);
+              const status = getStepStatus(
+                index,
+                project.status
+              );
 
               return (
                 <div
@@ -298,6 +308,7 @@ export default function ProjectOverviewClient() {
           </div>
         </div>
 
+        {/* Deployment Controls */}
         <div className="mt-8 bg-slate-900 border border-slate-800 rounded-xl p-6">
           <div className="flex items-center justify-between">
             <div>
@@ -319,11 +330,12 @@ export default function ProjectOverviewClient() {
               }
               className="px-5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:bg-slate-800 disabled:text-slate-600 disabled:cursor-not-allowed font-medium transition"
             >
-              {getDeploymentButtonText()}
+              {getDeploymentButtonText(project.status)}
             </button>
           </div>
         </div>
 
+        {/* Application */}
         <div className="mt-6 bg-slate-900 border border-slate-800 rounded-xl p-6">
           <h2 className="text-lg font-semibold">
             Application
