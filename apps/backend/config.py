@@ -75,6 +75,9 @@ class Settings:
     # Sessions & secrets
     SESSION_TTL_HOURS = int(os.getenv("SESSION_TTL_HOURS", "24"))
     SECRETS_ENCRYPTION_KEY = os.getenv("SECRETS_ENCRYPTION_KEY")  # Fernet key
+    JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "agentcloud-default-jwt-secret-key-change-in-production")
+    JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
+    ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "1440"))
 
     # Limits
     MAX_ACTIVE_PIPELINES_PER_USER = int(os.getenv("MAX_ACTIVE_PIPELINES_PER_USER", "2"))

@@ -1,25 +1,40 @@
-
 "use client";
 
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { authApi } from "@/lib/api/authApi";
+import { ArrowRight, Sparkles, Loader2, AlertCircle } from "lucide-react";
 
 export default function SignupPage() {
+  const router = useRouter();
+
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     setMessage("");
 
-    if (password.length < 8) {
-      setError("Password must contain at least 8 characters.");
+    if (!name.trim()) {
+      setError("Please enter your name or username.");
+      return;
+    }
+
+    if (!email.trim()) {
+      setError("Please enter a valid email address.");
+      return;
+    }
+
+    if (password.length < 6) {
+      setError("Password must contain at least 6 characters.");
       return;
     }
 
@@ -28,9 +43,34 @@ export default function SignupPage() {
       return;
     }
 
-    setMessage(
-      "Your signup form is ready. Account creation will be connected during backend integration."
-    );
+    setLoading(true);
+
+    try {
+      const username =
+        name.trim().toLowerCase().replace(/[^a-z0-9_]/g, "_").slice(0, 30) ||
+        email.split("@")[0];
+
+      await authApi.register({
+        email,
+        username: username.length >= 3 ? username : `${username}123`,
+        password,
+      });
+
+      setMessage("Account created successfully! Entering workspace...");
+      setTimeout(() => {
+        router.push("/projects");
+      }, 500);
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : "Account registration failed.";
+      setError(errMsg);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function handleGuestAccess() {
+    authApi.loginGuest();
+    router.push("/projects");
   }
 
   return (
@@ -92,28 +132,52 @@ export default function SignupPage() {
 
           {/* Right panel */}
           <section className="flex flex-col justify-center p-8 sm:p-12">
-            <div className="mb-8">
+            <div className="mb-7">
               <p className="font-mono text-[10px] tracking-[0.22em] text-[#899bff]">
                 CREATE YOUR ACCOUNT
               </p>
 
-              <h2 className="mt-4 font-serif text-3xl font-semibold text-white">
+              <h2 className="mt-3 font-serif text-3xl font-semibold text-white">
                 Get started
               </h2>
 
-              <p className="mt-3 font-serif text-sm text-[#929aaa]">
+              <p className="mt-2 font-serif text-sm text-[#929aaa]">
                 Set up your account to enter AgentCloud.
               </p>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-5">
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {/* Error Alert */}
+              {error && (
+                <div className="rounded-xl border border-rose-500/30 bg-rose-950/20 p-3.5 text-xs text-rose-300 flex items-start gap-2.5">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
+                  <div className="space-y-1">
+                    <p>{error}</p>
+                    <button
+                      type="button"
+                      onClick={handleGuestAccess}
+                      className="font-semibold text-cyan-300 underline underline-offset-2 hover:text-white"
+                    >
+                      Bypass and continue in Guest / Demo mode →
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Success Message */}
+              {message && (
+                <p className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3 text-xs text-emerald-300">
+                  {message}
+                </p>
+              )}
+
               {/* Name */}
               <div>
                 <label
                   htmlFor="name"
                   className="font-serif text-sm text-[#dce0e9]"
                 >
-                  Full name
+                  Full name / Username
                 </label>
 
                 <input
@@ -123,8 +187,8 @@ export default function SignupPage() {
                   required
                   value={name}
                   onChange={(event) => setName(event.target.value)}
-                  placeholder="Your name"
-                  className="mt-2 w-full rounded-xl border border-white/[0.10] bg-[#090c11] px-4 py-3.5 font-serif text-sm text-white outline-none transition placeholder:text-[#596273] focus:border-[#899bff]/60 focus:bg-[#10141c]"
+                  placeholder="e.g. Alex Dev"
+                  className="mt-1.5 w-full rounded-xl border border-white/[0.10] bg-[#090c11] px-4 py-3 font-serif text-sm text-white outline-none transition placeholder:text-[#596273] focus:border-[#899bff]/60 focus:bg-[#10141c]"
                 />
               </div>
 
@@ -145,7 +209,7 @@ export default function SignupPage() {
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
                   placeholder="you@example.com"
-                  className="mt-2 w-full rounded-xl border border-white/[0.10] bg-[#090c11] px-4 py-3.5 font-serif text-sm text-white outline-none transition placeholder:text-[#596273] focus:border-[#899bff]/60 focus:bg-[#10141c]"
+                  className="mt-1.5 w-full rounded-xl border border-white/[0.10] bg-[#090c11] px-4 py-3 font-serif text-sm text-white outline-none transition placeholder:text-[#596273] focus:border-[#899bff]/60 focus:bg-[#10141c]"
                 />
               </div>
 
@@ -158,17 +222,16 @@ export default function SignupPage() {
                   Password
                 </label>
 
-                <div className="relative mt-2">
+                <div className="relative mt-1.5">
                   <input
                     id="password"
                     type={showPassword ? "text" : "password"}
                     autoComplete="new-password"
                     required
-                    minLength={8}
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
-                    placeholder="At least 8 characters"
-                    className="w-full rounded-xl border border-white/[0.10] bg-[#090c11] px-4 py-3.5 pr-20 font-serif text-sm text-white outline-none transition placeholder:text-[#596273] focus:border-[#899bff]/60 focus:bg-[#10141c]"
+                    placeholder="Create a password (min. 6 characters)"
+                    className="w-full rounded-xl border border-white/[0.10] bg-[#090c11] px-4 py-3 pr-20 font-serif text-sm text-white outline-none transition placeholder:text-[#596273] focus:border-[#899bff]/60 focus:bg-[#10141c]"
                   />
 
                   <button
@@ -181,7 +244,7 @@ export default function SignupPage() {
                 </div>
               </div>
 
-              {/* Confirm password */}
+              {/* Confirm Password */}
               <div>
                 <label
                   htmlFor="confirmPassword"
@@ -196,39 +259,44 @@ export default function SignupPage() {
                   autoComplete="new-password"
                   required
                   value={confirmPassword}
-                  onChange={(event) =>
-                    setConfirmPassword(event.target.value)
-                  }
-                  placeholder="Re-enter your password"
-                  className="mt-2 w-full rounded-xl border border-white/[0.10] bg-[#090c11] px-4 py-3.5 font-serif text-sm text-white outline-none transition placeholder:text-[#596273] focus:border-[#899bff]/60 focus:bg-[#10141c]"
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  placeholder="Repeat your password"
+                  className="mt-1.5 w-full rounded-xl border border-white/[0.10] bg-[#090c11] px-4 py-3 font-serif text-sm text-white outline-none transition placeholder:text-[#596273] focus:border-[#899bff]/60 focus:bg-[#10141c]"
                 />
               </div>
-
-              {/* Feedback */}
-              {error && (
-                <p className="rounded-xl border border-rose-400/20 bg-rose-400/[0.07] px-4 py-3 text-xs leading-6 text-rose-300">
-                  {error}
-                </p>
-              )}
-
-              {message && (
-                <p className="rounded-xl border border-[#899bff]/20 bg-[#899bff]/[0.07] px-4 py-3 text-xs leading-6 text-[#b8c3ff]">
-                  {message}
-                </p>
-              )}
 
               {/* Submit */}
               <button
                 type="submit"
-                className="flex w-full items-center justify-center gap-3 rounded-xl bg-white px-6 py-4 font-serif text-sm font-semibold text-black transition hover:bg-[#dce3ff] hover:shadow-[0_0_30px_rgba(165,180,252,0.12)]"
+                disabled={loading}
+                className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-white px-6 py-3.5 font-serif text-sm font-semibold text-black transition hover:bg-[#dce3ff] disabled:opacity-50"
               >
-                Create account
-                <span>↗</span>
+                {loading ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin text-black" />
+                    <span>Creating account...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Create workspace account</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </>
+                )}
+              </button>
+
+              {/* Guest / Demo Mode Button */}
+              <button
+                type="button"
+                onClick={handleGuestAccess}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-6 py-3 font-serif text-xs font-medium text-gray-300 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
+                <span>Instant Access (Guest / Demo Mode)</span>
               </button>
             </form>
 
             {/* Login link */}
-            <p className="mt-7 text-center font-serif text-sm text-[#929aaa]">
+            <p className="mt-5 text-center font-serif text-sm text-[#929aaa]">
               Already have an account?{" "}
               <Link
                 href="/login"
@@ -238,7 +306,7 @@ export default function SignupPage() {
               </Link>
             </p>
 
-            <div className="mt-7 flex items-center justify-center gap-2">
+            <div className="mt-5 flex items-center justify-center gap-2">
               <span className="h-px flex-1 bg-white/[0.08]" />
               <span className="font-mono text-[9px] tracking-widest text-[#596273]">
                 AGENTCLOUD
@@ -248,7 +316,7 @@ export default function SignupPage() {
 
             <Link
               href="/"
-              className="mt-6 text-center font-serif text-xs text-[#737d90] transition hover:text-white"
+              className="mt-4 text-center font-serif text-xs text-[#737d90] transition hover:text-white"
             >
               ← Back to home
             </Link>

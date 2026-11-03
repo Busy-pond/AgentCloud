@@ -1,0 +1,152 @@
+import { apiRequest } from "./client";
+import {
+  DeploymentRecord,
+  RemediationChangesResponse,
+  RemediationJobResult,
+  RemediationJobStatus,
+  ScanReport,
+} from "./types";
+
+export interface OrchestrateOptions {
+  repository: {
+    id?: number;
+    full_name: string;
+    name?: string;
+  };
+  access_token?: string;
+  target_revision?: string;
+  require_manual_approval?: boolean;
+}
+
+export interface OrchestrationResponse {
+  deployment_id: string;
+  state: string;
+  version: number;
+  stream_url: string;
+}
+
+export const deploymentsApi = {
+  // Trigger deployment orchestration
+  orchestrate: (options: OrchestrateOptions) =>
+    apiRequest<OrchestrationResponse>("/deployments/orchestrate", {
+      method: "POST",
+      body: JSON.stringify({
+        repository: options.repository,
+        access_token: options.access_token || "dummy-token",
+        target_revision: options.target_revision,
+        require_manual_approval: options.require_manual_approval ?? true,
+      }),
+    }),
+
+  // Get single deployment
+  getDeployment: (id: string) =>
+    apiRequest<DeploymentRecord>(`/deployments/${id}`),
+
+  // List all deployments
+  listDeployments: () =>
+    apiRequest<{ deployments: DeploymentRecord[] }>("/deployments"),
+
+  // Get status
+  getStatus: (id: string) =>
+    apiRequest<{
+      id: string;
+      state: string;
+      version: number;
+      approved_artifact_hash?: string;
+      sandbox_id?: string;
+      error?: string;
+      remediation_attempts_count: number;
+      events: Array<Record<string, unknown>>;
+    }>(`/deployments/${id}/status`),
+
+  // Approve remediation fixes
+  approve: (id: string, approver: string = "User") =>
+    apiRequest<{ deployment_id: string; state: string }>(
+      `/deployments/${id}/approve`,
+      {
+        method: "POST",
+        body: JSON.stringify({ approver }),
+      }
+    ),
+
+  // Reject remediation fixes
+  reject: (id: string) =>
+    apiRequest<{ deployment_id: string; state: string }>(
+      `/deployments/${id}/reject`,
+      {
+        method: "POST",
+      }
+    ),
+
+  // Open Pull Request on GitHub
+  openPr: (id: string) =>
+    apiRequest<Record<string, unknown>>(`/deployments/${id}/open-pr`, {
+      method: "POST",
+    }),
+
+  // Secrets management
+  getSecrets: (id: string) =>
+    apiRequest<{ keys: string[]; missing: string[] }>(
+      `/deployments/${id}/secrets`
+    ),
+
+  submitSecrets: (id: string, values: Record<string, string>) =>
+    apiRequest<{ keys: string[]; missing: string[]; state: string }>(
+      `/deployments/${id}/secrets`,
+      {
+        method: "POST",
+        body: JSON.stringify({ values }),
+      }
+    ),
+
+  // Operational Lifecycle Controls
+  start: (id: string) =>
+    apiRequest<DeploymentRecord>(`/deployments/${id}/start`, {
+      method: "POST",
+    }),
+
+  stop: (id: string) =>
+    apiRequest<DeploymentRecord>(`/deployments/${id}/stop`, {
+      method: "POST",
+    }),
+
+  redeploy: (id: string) =>
+    apiRequest<DeploymentRecord>(`/deployments/${id}/redeploy`, {
+      method: "POST",
+    }),
+
+  cancel: (id: string) =>
+    apiRequest<{ deployment_id: string; state: string }>(
+      `/deployments/${id}/cancel`,
+      {
+        method: "POST",
+      }
+    ),
+
+  delete: (id: string) =>
+    apiRequest<void>(`/deployments/${id}`, {
+      method: "DELETE",
+    }),
+
+  // Logs
+  getLogs: (id: string, tail: number = 200) =>
+    apiRequest<string>(`/deployments/${id}/logs?tail=${tail}`),
+
+  // Remediation Agent specific endpoints
+  getRemediationStatus: (deploymentId: string) =>
+    apiRequest<RemediationJobStatus>(`/remediate/${deploymentId}/status`),
+
+  getRemediationResult: (deploymentId: string) =>
+    apiRequest<RemediationJobResult>(`/remediate/${deploymentId}/result`),
+
+  getRemediationChanges: (deploymentId: string) =>
+    apiRequest<RemediationChangesResponse>(
+      `/remediate/${deploymentId}/changes`
+    ),
+
+  rerunRemediation: (deploymentId: string) =>
+    apiRequest<RemediationJobStatus>(`/remediate/${deploymentId}`, {
+      method: "POST",
+    }),
+};
+
