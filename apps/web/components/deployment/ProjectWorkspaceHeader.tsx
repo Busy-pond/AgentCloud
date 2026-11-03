@@ -1,0 +1,194 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import {
+  Layers,
+  Terminal,
+  Sparkles,
+  Settings,
+  ExternalLink,
+  ChevronRight,
+  GitBranch,
+  GitCommit,
+  ShieldCheck,
+} from "lucide-react";
+import StatusBadge from "@/components/ui/StatusBadge";
+import PipelineStageStepper from "@/components/deployment/PipelineStageStepper";
+import GatekeeperModal from "@/components/deployment/GatekeeperModal";
+import { DeploymentRecord, DeploymentState, Project } from "@/lib/api/types";
+
+interface ProjectWorkspaceHeaderProps {
+  projectId: string;
+  activeTab: "overview" | "deploy" | "fixes" | "settings";
+  project?: Project | null;
+  deployment?: DeploymentRecord | null;
+  overrideState?: DeploymentState;
+  onRefresh?: () => void;
+}
+
+export default function ProjectWorkspaceHeader({
+  projectId,
+  activeTab,
+  project,
+  deployment,
+  overrideState,
+  onRefresh,
+}: ProjectWorkspaceHeaderProps) {
+  const [gateModalOpen, setGateModalOpen] = useState(false);
+
+  const currentState: DeploymentState =
+    overrideState || deployment?.state || project?.state || "RUNNING";
+
+  const appUrl =
+    deployment?.url ||
+    project?.url ||
+    `http://fastapi-service.apps.localhost:8080`;
+
+  const commitSha =
+    deployment?.initial_commit_sha ||
+    deployment?.scan_report?.commit_sha ||
+    "e4b819f";
+
+  const repoSlug =
+    project?.repo ||
+    deployment?.repository?.full_name ||
+    "agentcloud/fastapi-service";
+
+  const tabs = [
+    {
+      key: "overview" as const,
+      label: "1. Repository Scan",
+      href: `/projects/${projectId}`,
+      icon: Layers,
+    },
+    {
+      key: "deploy" as const,
+      label: "2. Sandbox & Pipeline",
+      href: `/projects/${projectId}/deploy`,
+      icon: Terminal,
+    },
+    {
+      key: "fixes" as const,
+      label: "3. AI Fixes & Diff",
+      href: `/projects/${projectId}/fixes`,
+      icon: Sparkles,
+    },
+    {
+      key: "settings" as const,
+      label: "Settings & Secrets",
+      href: `/projects/${projectId}/settings`,
+      icon: Settings,
+    },
+  ];
+
+  return (
+    <section className="border-b border-zinc-800 pb-0 pt-6">
+      {/* Top Row: Title, Metadata & Action Controls */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-1.5 font-mono text-xs text-zinc-400">
+            <Link href="/projects" className="hover:text-zinc-100">
+              Projects
+            </Link>
+            <ChevronRight className="h-3.5 w-3.5 text-zinc-600" />
+            <span className="text-zinc-200">{project?.name || projectId}</span>
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center gap-2.5">
+            <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
+              {project?.name || projectId}
+            </h1>
+            <StatusBadge state={currentState} />
+          </div>
+
+          <div className="mt-1.5 flex flex-wrap items-center gap-3 font-mono text-xs text-zinc-400">
+            <span>{repoSlug}</span>
+            <span className="text-zinc-700">•</span>
+            <span className="inline-flex items-center gap-1">
+              <GitBranch className="h-3 w-3 text-zinc-500" />
+              <span>main</span>
+            </span>
+            <span className="text-zinc-700">•</span>
+            <span className="inline-flex items-center gap-1 rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-[11px] text-zinc-300">
+              <GitCommit className="h-3 w-3 text-zinc-500" />
+              <span>{commitSha}</span>
+            </span>
+          </div>
+        </div>
+
+        {/* Action Buttons */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setGateModalOpen(true)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 text-xs font-medium text-amber-300 transition-colors hover:bg-amber-500/20"
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span>Sign-Off Gate</span>
+          </button>
+
+          <Link
+            href={`/projects/${projectId}/deploy`}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-3 text-xs font-medium text-zinc-200 transition-colors hover:border-zinc-600 hover:bg-zinc-800 hover:text-white"
+          >
+            <Terminal className="h-3.5 w-3.5" />
+            <span>Console</span>
+          </Link>
+
+          <a
+            href={appUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-zinc-100 px-3 text-xs font-semibold text-zinc-950 transition-colors hover:bg-white"
+          >
+            <span>Open Live App</span>
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+        </div>
+      </div>
+
+      {/* 4-Stage Pipeline Stepper */}
+      <div className="mt-5">
+        <PipelineStageStepper
+          currentState={currentState}
+          onOpenGateModal={() => setGateModalOpen(true)}
+        />
+      </div>
+
+      {/* Navigation Tabs */}
+      <div className="mt-5 flex flex-wrap items-center gap-1">
+        {tabs.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.key;
+          return (
+            <Link
+              key={tab.key}
+              href={tab.href}
+              className={`flex items-center gap-2 border-b-2 px-3.5 py-2.5 text-xs font-medium transition-colors ${
+                isActive
+                  ? "border-zinc-100 text-zinc-100"
+                  : "border-transparent text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              <span>{tab.label}</span>
+            </Link>
+          );
+        })}
+      </div>
+
+      {/* Pre-Deployment Gatekeeper Modal */}
+      <GatekeeperModal
+        isOpen={gateModalOpen}
+        deploymentId={projectId}
+        artifactHash={deployment?.approved_artifact_hash}
+        commitSha={commitSha}
+        onClose={() => setGateModalOpen(false)}
+        onApproved={onRefresh}
+        onRejected={onRefresh}
+      />
+    </section>
+  );
+}
+

@@ -1,104 +1,112 @@
-
 "use client";
 
 import Link from "next/link";
-import { Suspense } from "react";
+import { Suspense, useState } from "react";
 import { usePathname } from "next/navigation";
+import {
+  FolderGit2,
+  Activity,
+  BookOpen,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Home,
+  Plus,
+} from "lucide-react";
 
 const navigation = [
-  {
-    label: "Home",
-    href: "/",
-    icon: (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
-        <path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />
-      </svg>
-    ),
-  },
-  {
-    label: "Projects",
-    href: "/projects",
-    icon: (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
-        <rect x="3" y="4" width="18" height="16" rx="2" />
-        <path d="M8 4v16M13 8h4M13 12h4M13 16h4" />
-      </svg>
-    ),
-  },
-  {
-    label: "About",
-    href: "/about",
-    icon: (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
-        <circle cx="12" cy="12" r="9" />
-        <path d="M12 11v5M12 8h.01" />
-      </svg>
-    ),
-  },
+  { label: "Overview", href: "/", icon: Home },
+  { label: "Projects", href: "/projects", icon: FolderGit2 },
+  { label: "New Deployment", href: "/projects/new", icon: Plus },
+  { label: "Admin & Telemetry", href: "/admin", icon: Activity },
+  { label: "Documentation", href: "/about", icon: BookOpen },
 ];
 
 function SidebarContent() {
   const pathname = usePathname();
+  const [collapsed, setCollapsed] = useState(false);
 
   return (
-    <aside className="fixed left-0 top-0 z-50 flex h-screen w-[88px] flex-col items-center border-r border-white/[0.08] bg-[#090d18] py-5">
-      <Link
-        href="/"
-        aria-label="AgentCloud home"
-        className="group flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.09] bg-white/[0.04] text-[#a5b4fc] shadow-lg transition duration-300 hover:border-[#899bff]/40 hover:bg-[#899bff]/10"
-      >
-        <span className="text-2xl transition-transform duration-300 group-hover:rotate-12">
-          ◈
-        </span>
-      </Link>
+    <aside
+      className={`fixed left-0 top-0 z-50 flex h-screen flex-col border-r border-zinc-800 bg-[#0c0c0e] transition-all duration-200 ${
+        collapsed ? "w-[52px]" : "w-[220px]"
+      }`}
+    >
+      {/* Brand Header */}
+      <div className="flex h-12 items-center justify-between border-b border-zinc-800 px-3">
+        <Link
+          href="/"
+          aria-label="AgentCloud home"
+          className="flex items-center gap-2.5 overflow-hidden text-zinc-100"
+        >
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-zinc-700 bg-zinc-900 font-mono text-[11px] font-semibold text-zinc-200">
+            AC
+          </span>
+          {!collapsed && (
+            <span className="truncate text-[13px] font-semibold tracking-tight">
+              AgentCloud
+            </span>
+          )}
+        </Link>
 
-      <div className="mt-6 h-px w-10 bg-white/[0.08]" />
+        <button
+          type="button"
+          onClick={() => setCollapsed((c) => !c)}
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          className="hidden rounded p-1 text-zinc-500 transition-colors hover:bg-zinc-900 hover:text-zinc-300 sm:inline-flex"
+        >
+          {collapsed ? (
+            <PanelLeftOpen className="h-3.5 w-3.5" />
+          ) : (
+            <PanelLeftClose className="h-3.5 w-3.5" />
+          )}
+        </button>
+      </div>
 
-      <nav className="mt-10 flex flex-1 flex-col items-center gap-5">
+      {/* Navigation Links */}
+      <nav className="flex-1 space-y-1 p-2">
         {navigation.map((item) => {
+          const Icon = item.icon;
           const active =
             item.href === "/"
               ? pathname === "/"
-              : pathname === item.href ||
-                pathname.startsWith(`${item.href}/`);
+              : pathname === item.href || pathname.startsWith(`${item.href}/`);
 
           return (
-            <div key={item.href} className="group relative">
-              <Link
-                href={item.href}
-                aria-label={item.label}
-                aria-current={active ? "page" : undefined}
-                className={`relative flex h-12 w-12 items-center justify-center rounded-xl border transition-all duration-200 ${
-                  active
-                    ? "border-[#899bff]/25 bg-[#899bff]/[0.12] text-[#a5b4fc]"
-                    : "border-transparent text-[#78849a] hover:border-white/[0.08] hover:bg-white/[0.05] hover:text-white"
-                }`}
-              >
-                {active && (
-                  <span className="absolute -left-[19px] h-6 w-[3px] rounded-full bg-[#a5b4fc]" />
-                )}
-
-                <span className="h-[19px] w-[19px]">
-                  {item.icon}
-                </span>
-              </Link>
-
-              <span className="pointer-events-none absolute left-[62px] top-1/2 z-50 -translate-y-1/2 translate-x-1 whitespace-nowrap rounded-lg border border-white/10 bg-[#151922] px-3 py-2 font-serif text-xs text-white opacity-0 shadow-xl transition-all duration-200 group-hover:translate-x-0 group-hover:opacity-100">
-                {item.label}
-              </span>
-            </div>
+            <Link
+              key={item.href}
+              href={item.href}
+              aria-label={item.label}
+              aria-current={active ? "page" : undefined}
+              title={collapsed ? item.label : undefined}
+              className={`group relative flex h-8 items-center gap-2.5 rounded-md px-2.5 text-xs font-medium transition-colors ${
+                active
+                  ? "bg-zinc-900 text-zinc-100"
+                  : "text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-200"
+              }`}
+            >
+              {active && (
+                <span className="absolute left-0 top-1.5 h-5 w-[2px] rounded-r bg-zinc-100" />
+              )}
+              <Icon className="h-4 w-4 shrink-0 text-zinc-400 group-hover:text-zinc-200" />
+              {!collapsed && <span className="truncate">{item.label}</span>}
+            </Link>
           );
         })}
       </nav>
 
-      <div className="group relative">
-        <div className="flex h-11 w-11 items-center justify-center rounded-full border border-[#899bff]/30 bg-[#899bff]/10 font-serif text-sm font-semibold text-[#a5b4fc]">
-          A
+      {/* Workspace Footer */}
+      <div className="border-t border-zinc-800 p-2.5">
+        <div className="flex items-center gap-2.5 overflow-hidden">
+          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-zinc-700 bg-zinc-900 font-mono text-[11px] font-medium text-zinc-300">
+            D
+          </div>
+          {!collapsed && (
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-medium text-zinc-200">default-org</p>
+              <p className="truncate font-mono text-[10px] text-zinc-500">Production Plane</p>
+            </div>
+          )}
         </div>
-
-        <span className="pointer-events-none absolute left-[62px] top-1/2 z-50 -translate-y-1/2 translate-x-1 whitespace-nowrap rounded-lg border border-white/10 bg-[#151922] px-3 py-2 font-serif text-xs text-white opacity-0 shadow-xl transition-all duration-200 group-hover:translate-x-0 group-hover:opacity-100">
-          AgentCloud Workspace
-        </span>
       </div>
     </aside>
   );
@@ -108,7 +116,7 @@ export default function Sidebar() {
   return (
     <Suspense
       fallback={
-        <aside className="fixed left-0 top-0 z-50 h-screen w-[88px] border-r border-white/[0.08] bg-[#090d18]" />
+        <aside className="fixed left-0 top-0 z-50 h-screen w-[220px] border-r border-zinc-800 bg-[#0c0c0e]" />
       }
     >
       <SidebarContent />

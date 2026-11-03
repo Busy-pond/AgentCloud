@@ -2,37 +2,32 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { motion } from "motion/react";
 import {
-  Layers,
-  Sparkles,
   ExternalLink,
   Plus,
   RefreshCw,
   Search,
-  Filter,
-  CheckCircle2,
-  Clock,
-  AlertTriangle,
   FolderGit2,
-  ArrowUpRight,
+  GitBranch,
+  GitCommit,
+  Settings,
+  Terminal,
+  LayoutGrid,
+  List,
 } from "lucide-react";
 import Navbar from "@/components/layout/Navbar";
+import StatusBadge from "@/components/ui/StatusBadge";
 import { projectsApi } from "@/lib/api/projectsApi";
 import { Project } from "@/lib/api/types";
-
-const statusStyles: Record<string, string> = {
-  Deployed: "border-emerald-400/20 bg-emerald-400/10 text-emerald-300",
-  Processing: "border-amber-400/20 bg-amber-400/10 text-amber-300",
-  Failed: "border-rose-400/20 bg-rose-400/10 text-rose-300",
-  Pending: "border-gray-400/20 bg-gray-400/10 text-gray-300",
-};
 
 export default function ProjectsPage() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"ALL" | "Deployed" | "Processing" | "Failed">("ALL");
+  const [statusFilter, setStatusFilter] = useState<
+    "ALL" | "Deployed" | "Processing" | "Failed"
+  >("ALL");
+  const [viewMode, setViewMode] = useState<"table" | "grid">("table");
 
   const fetchProjects = async () => {
     setLoading(true);
@@ -52,221 +47,327 @@ export default function ProjectsPage() {
 
   const filteredProjects = useMemo(() => {
     return projects.filter((p) => {
-      if (statusFilter !== "ALL" && p.status !== statusFilter) return false;
-      if (
-        search &&
-        !p.name.toLowerCase().includes(search.toLowerCase()) &&
-        !p.description.toLowerCase().includes(search.toLowerCase()) &&
-        !p.repo.toLowerCase().includes(search.toLowerCase())
-      ) {
-        return false;
-      }
-      return true;
+      const matchesSearch =
+        p.name.toLowerCase().includes(search.toLowerCase()) ||
+        p.repo.toLowerCase().includes(search.toLowerCase()) ||
+        p.description.toLowerCase().includes(search.toLowerCase());
+      const matchesStatus =
+        statusFilter === "ALL" || p.status === statusFilter;
+      return matchesSearch && matchesStatus;
     });
-  }, [projects, statusFilter, search]);
+  }, [projects, search, statusFilter]);
 
-  const stats = useMemo(() => {
-    const total = projects.length;
-    const deployed = projects.filter((p) => p.status === "Deployed").length;
-    const processing = projects.filter((p) => p.status === "Processing").length;
-    const failed = projects.filter((p) => p.status === "Failed").length;
-    const rate = total > 0 ? Math.round((deployed / total) * 100) : 0;
-
-    return { total, deployed, processing, failed, rate };
+  const counts = useMemo(() => {
+    return {
+      total: projects.length,
+      deployed: projects.filter((p) => p.status === "Deployed").length,
+      processing: projects.filter((p) => p.status === "Processing").length,
+      failed: projects.filter((p) => p.status === "Failed").length,
+    };
   }, [projects]);
 
   return (
-    <main className="min-h-screen bg-[#090a0d] text-white">
-      {/* Top Background Glow */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="absolute left-1/2 top-0 h-[400px] w-[600px] -translate-x-1/2 rounded-full bg-cyan-500/[0.05] blur-[120px]" />
-      </div>
+    <main className="min-h-screen bg-[#09090b] text-zinc-100">
+      <Navbar />
 
-      <div className="relative z-10 mx-auto max-w-[1440px] px-6 sm:px-10 lg:px-16">
-        <Navbar />
-
-        {/* Header section */}
-        <section className="pb-10 pt-10">
-          <div className="flex flex-wrap items-center justify-between gap-6">
-            <div>
-              <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 font-mono text-xs text-gray-300">
-                <span className="h-1.5 w-1.5 rounded-full bg-cyan-400" />
-                Workspaces & Deployments
-              </div>
-              <h1 className="mt-3 text-3xl font-bold tracking-tight text-white sm:text-4xl">
-                Active Projects
-              </h1>
-              <p className="mt-2 text-sm text-gray-400">
-                Inspect scanned repositories, monitor real-time AI remediation, and manage live applications.
-              </p>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <button
-                onClick={fetchProjects}
-                disabled={loading}
-                className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2.5 text-xs font-medium text-gray-300 transition-all hover:bg-white/10 hover:text-white"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin text-cyan-400" : ""}`} />
-                Refresh
-              </button>
-
-              <Link
-                href="/projects/new"
-                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-600 to-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-lg shadow-cyan-950/40 transition-all hover:brightness-110"
-              >
-                <Plus className="h-4 w-4" />
-                New Deployment Project
-              </Link>
-            </div>
+      <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
+        {/* Page Header */}
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-5">
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
+              Projects & Deployments
+            </h1>
+            <p className="mt-1 text-xs text-zinc-400">
+              High-density operational catalog of connected GitHub repositories, sandbox runs, and live production endpoints.
+            </p>
           </div>
 
-          {/* Metric Stats Cards */}
-          <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-2xl border border-white/[0.08] bg-[#101319] p-5">
-              <div className="flex items-center justify-between text-xs text-gray-400">
-                <span>Total Workspaces</span>
-                <Layers className="h-4 w-4 text-cyan-400" />
-              </div>
-              <div className="mt-3 text-3xl font-bold text-white">{stats.total}</div>
-              <p className="mt-1 text-xs text-gray-500">Connected repositories</p>
-            </div>
-
-            <div className="rounded-2xl border border-white/[0.08] bg-[#101319] p-5">
-              <div className="flex items-center justify-between text-xs text-gray-400">
-                <span>Active & Healthy</span>
-                <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-              </div>
-              <div className="mt-3 text-3xl font-bold text-emerald-400">{stats.deployed}</div>
-              <p className="mt-1 text-xs text-gray-500">Live on Traefik ingress</p>
-            </div>
-
-            <div className="rounded-2xl border border-white/[0.08] bg-[#101319] p-5">
-              <div className="flex items-center justify-between text-xs text-gray-400">
-                <span>In-Flight Pipeline</span>
-                <Clock className="h-4 w-4 text-amber-400" />
-              </div>
-              <div className="mt-3 text-3xl font-bold text-amber-400">{stats.processing}</div>
-              <p className="mt-1 text-xs text-gray-500">Scanning / Remediating / Testing</p>
-            </div>
-
-            <div className="rounded-2xl border border-white/[0.08] bg-[#101319] p-5">
-              <div className="flex items-center justify-between text-xs text-gray-400">
-                <span>Deployment Success Rate</span>
-                <Sparkles className="h-4 w-4 text-indigo-400" />
-              </div>
-              <div className="mt-3 text-3xl font-bold text-white">{stats.rate}%</div>
-              <p className="mt-1 text-xs text-gray-500">Automated fix pass rate</p>
-            </div>
-          </div>
-        </section>
-
-        {/* Filter and Search Bar */}
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#101319] p-4">
           <div className="flex items-center gap-2">
-            {(["ALL", "Deployed", "Processing", "Failed"] as const).map((status) => (
-              <button
-                key={status}
-                onClick={() => setStatusFilter(status)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${
-                  statusFilter === status
-                    ? "bg-white/10 text-white shadow-sm"
-                    : "text-gray-400 hover:bg-white/[0.04] hover:text-gray-200"
-                }`}
-              >
-                {status}
-              </button>
-            ))}
-          </div>
+            <button
+              type="button"
+              onClick={fetchProjects}
+              disabled={loading}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-zinc-800 bg-[#121215] px-3 text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:bg-zinc-900 hover:text-white disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+              />
+              <span>Refresh</span>
+            </button>
 
-          <div className="relative w-full max-w-xs">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-500" />
-            <input
-              type="text"
-              placeholder="Search projects or repositories..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full rounded-xl border border-white/10 bg-black/40 pl-9 pr-3 py-2 text-xs text-white placeholder-gray-500 outline-none focus:border-cyan-500"
-            />
+            <Link
+              href="/projects/new"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-zinc-100 px-3 text-xs font-semibold text-zinc-950 transition-colors hover:bg-white"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>New Project</span>
+            </Link>
           </div>
         </div>
 
-        {/* Project Cards Grid */}
-        {loading ? (
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {[1, 2, 3].map((i) => (
-              <div
-                key={i}
-                className="h-56 animate-pulse rounded-2xl border border-white/[0.08] bg-[#101319] p-6"
-              />
-            ))}
-          </div>
-        ) : filteredProjects.length === 0 ? (
-          <div className="rounded-2xl border border-white/[0.08] bg-[#101319] p-12 text-center">
-            <FolderGit2 className="mx-auto h-12 w-12 text-gray-500" />
-            <h3 className="mt-4 text-base font-semibold text-white">No deployments found</h3>
-            <p className="mt-2 text-xs text-gray-400">
-              Get started by connecting a GitHub repository to trigger the automated scanner.
+        {/* Summary Metrics Ribbon */}
+        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="rounded-lg border border-zinc-800 bg-[#121215] px-4 py-3">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+              Total Projects
+            </span>
+            <p className="mt-1 font-mono text-xl font-semibold text-zinc-100">
+              {counts.total}
             </p>
-            <Link
-              href="/projects/new"
-              className="mt-6 inline-flex items-center gap-2 rounded-xl bg-cyan-600 px-4 py-2 text-xs font-semibold text-white hover:bg-cyan-500"
-            >
-              <Plus className="h-4 w-4" />
-              New Deployment
-            </Link>
           </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-6 pb-20 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredProjects.map((project) => (
-              <motion.div
-                key={project.id}
-                layout
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.2 }}
+          <div className="rounded-lg border border-zinc-800 bg-[#121215] px-4 py-3">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+              Healthy Production
+            </span>
+            <p className="mt-1 font-mono text-xl font-semibold text-emerald-400">
+              {counts.deployed}
+            </p>
+          </div>
+          <div className="rounded-lg border border-zinc-800 bg-[#121215] px-4 py-3">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+              Active Pipelines
+            </span>
+            <p className="mt-1 font-mono text-xl font-semibold text-blue-400">
+              {counts.processing}
+            </p>
+          </div>
+          <div className="rounded-lg border border-zinc-800 bg-[#121215] px-4 py-3">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+              Attention Required
+            </span>
+            <p className="mt-1 font-mono text-xl font-semibold text-red-400">
+              {counts.failed}
+            </p>
+          </div>
+        </div>
+
+        {/* Filter & Search Bar */}
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-1 items-center gap-2">
+            <div className="relative w-full max-w-sm">
+              <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-zinc-500" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Filter by project, repository, or description..."
+                className="h-8 w-full rounded-md border border-zinc-800 bg-[#121215] pl-8 pr-3 text-xs text-zinc-100 placeholder-zinc-500 focus:border-zinc-700 focus:outline-none"
+              />
+            </div>
+
+            <div className="hidden items-center gap-1 rounded-md border border-zinc-800 bg-[#121215] p-0.5 sm:flex">
+              {(["ALL", "Deployed", "Processing", "Failed"] as const).map(
+                (status) => (
+                  <button
+                    key={status}
+                    type="button"
+                    onClick={() => setStatusFilter(status)}
+                    className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                      statusFilter === status
+                        ? "bg-zinc-800 text-zinc-100"
+                        : "text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {status === "ALL" ? "All" : status}
+                  </button>
+                )
+              )}
+            </div>
+          </div>
+
+          <div className="inline-flex rounded-md border border-zinc-800 bg-[#121215] p-0.5">
+            <button
+              type="button"
+              onClick={() => setViewMode("table")}
+              aria-label="Table view"
+              className={`rounded p-1.5 transition-colors ${
+                viewMode === "table"
+                  ? "bg-zinc-800 text-zinc-100"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              <List className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("grid")}
+              aria-label="Grid view"
+              className={`rounded p-1.5 transition-colors ${
+                viewMode === "grid"
+                  ? "bg-zinc-800 text-zinc-100"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Projects List / Grid */}
+        <div className="mt-4">
+          {loading ? (
+            <div className="space-y-2 rounded-lg border border-zinc-800 bg-[#121215] p-4">
+              {[1, 2, 3, 4].map((n) => (
+                <div
+                  key={n}
+                  className="h-10 w-full animate-pulse rounded bg-zinc-800/40"
+                />
+              ))}
+            </div>
+          ) : filteredProjects.length === 0 ? (
+            <div className="rounded-lg border border-zinc-800 bg-[#121215] py-16 text-center">
+              <FolderGit2 className="mx-auto h-7 w-7 text-zinc-500" />
+              <h3 className="mt-3 text-sm font-semibold text-zinc-200">
+                No matching projects found
+              </h3>
+              <p className="mt-1 text-xs text-zinc-400">
+                Connect a GitHub repository to start automated readiness scanning and sandbox testing.
+              </p>
+              <Link
+                href="/projects/new"
+                className="mt-4 inline-flex h-8 items-center gap-1.5 rounded-md bg-zinc-100 px-3 text-xs font-semibold text-zinc-950 hover:bg-white"
               >
-                <Link
-                  href={`/projects/${project.id}`}
-                  className="group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-white/[0.09] bg-[#101319] p-6 transition-all duration-300 hover:-translate-y-1 hover:border-cyan-500/40 hover:bg-[#131620]"
+                <Plus className="h-3.5 w-3.5" />
+                <span>Import Repository</span>
+              </Link>
+            </div>
+          ) : viewMode === "table" ? (
+            <div className="overflow-x-auto rounded-lg border border-zinc-800 bg-[#121215]">
+              <table className="w-full border-collapse text-left text-[13px]">
+                <thead>
+                  <tr className="border-b border-zinc-800 bg-[#0c0c0e] text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+                    <th className="px-4 py-2.5">Project</th>
+                    <th className="px-4 py-2.5">Repository</th>
+                    <th className="px-4 py-2.5">Revision</th>
+                    <th className="px-4 py-2.5">Status</th>
+                    <th className="px-4 py-2.5">Updated</th>
+                    <th className="px-4 py-2.5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-800/80">
+                  {filteredProjects.map((project) => (
+                    <tr
+                      key={project.id}
+                      className="h-11 transition-colors hover:bg-[#18181b]"
+                    >
+                      <td className="px-4 py-2.5">
+                        <Link
+                          href={`/projects/${project.id}`}
+                          className="font-semibold text-zinc-100 hover:underline"
+                        >
+                          {project.name}
+                        </Link>
+                        <p className="max-w-xs truncate text-xs text-zinc-400">
+                          {project.description}
+                        </p>
+                      </td>
+                      <td className="px-4 py-2.5 font-mono text-xs text-zinc-300">
+                        <span className="inline-flex items-center gap-1.5">
+                          <FolderGit2 className="h-3.5 w-3.5 text-zinc-500" />
+                          <span>{project.repo}</span>
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5 font-mono text-xs text-zinc-400">
+                        <span className="inline-flex items-center gap-2">
+                          <span className="inline-flex items-center gap-1">
+                            <GitBranch className="h-3 w-3 text-zinc-500" />
+                            <span>main</span>
+                          </span>
+                          <span className="inline-flex items-center gap-1 rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 text-[11px] text-zinc-300">
+                            <GitCommit className="h-3 w-3 text-zinc-500" />
+                            <span>e4b819f</span>
+                          </span>
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <StatusBadge
+                          state={project.state || project.status}
+                          size="sm"
+                        />
+                      </td>
+                      <td className="px-4 py-2.5 font-mono text-xs text-zinc-400">
+                        {project.updated}
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <Link
+                            href={`/projects/${project.id}/deploy`}
+                            className="inline-flex h-7 items-center gap-1 rounded border border-zinc-800 bg-zinc-900 px-2 text-xs text-zinc-300 hover:border-zinc-700 hover:text-white"
+                          >
+                            <Terminal className="h-3 w-3" />
+                            <span>Console</span>
+                          </Link>
+                          {project.url && (
+                            <a
+                              href={project.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label={`Open ${project.name}`}
+                              className="inline-flex h-7 items-center gap-1 rounded border border-zinc-800 bg-zinc-900 px-2 text-xs text-zinc-300 hover:border-zinc-700 hover:text-white"
+                            >
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
+                          <Link
+                            href={`/projects/${project.id}/settings`}
+                            aria-label={`${project.name} settings`}
+                            className="inline-flex h-7 items-center rounded border border-zinc-800 bg-zinc-900 px-2 text-xs text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                          >
+                            <Settings className="h-3 w-3" />
+                          </Link>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {filteredProjects.map((project) => (
+                <div
+                  key={project.id}
+                  className="flex flex-col justify-between rounded-lg border border-zinc-800 bg-[#121215] p-4 transition-colors hover:border-zinc-700"
                 >
-                  <div className="pointer-events-none absolute -right-16 -top-16 h-40 w-40 rounded-full bg-cyan-500/[0.05] blur-3xl transition-all duration-500 group-hover:bg-cyan-500/[0.12]" />
-
                   <div>
-                    <div className="flex items-center justify-between">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-cyan-400">
-                        <FolderGit2 className="h-5 w-5" />
-                      </div>
-                      <span
-                        className={`rounded-full border px-3 py-1 text-[11px] font-medium tracking-wide ${
-                          statusStyles[project.status] || statusStyles.Processing
-                        }`}
+                    <div className="flex items-start justify-between gap-2">
+                      <Link
+                        href={`/projects/${project.id}`}
+                        className="text-sm font-semibold text-zinc-100 hover:underline"
                       >
-                        ● {project.status}
-                      </span>
+                        {project.name}
+                      </Link>
+                      <StatusBadge
+                        state={project.state || project.status}
+                        size="sm"
+                      />
                     </div>
-
-                    <h3 className="mt-5 text-lg font-semibold text-white transition-colors group-hover:text-cyan-300">
-                      {project.name}
-                    </h3>
-                    <p className="mt-1.5 line-clamp-2 text-xs text-gray-400 leading-relaxed">
+                    <p className="mt-1 font-mono text-xs text-zinc-400">
+                      {project.repo}
+                    </p>
+                    <p className="mt-2 line-clamp-2 text-xs text-zinc-400">
                       {project.description}
                     </p>
                   </div>
 
-                  <div className="mt-6 border-t border-white/[0.08] pt-4">
-                    <div className="flex items-center justify-between font-mono text-[11px] text-gray-500">
-                      <span className="truncate max-w-[180px]">{project.repo}</span>
-                      <span className="flex items-center gap-1 text-cyan-400 transition-transform group-hover:translate-x-0.5">
-                        Open <ArrowUpRight className="h-3.5 w-3.5" />
-                      </span>
+                  <div className="mt-4 flex items-center justify-between border-t border-zinc-800/80 pt-3 text-xs">
+                    <span className="font-mono text-[11px] text-zinc-500">
+                      Updated {project.updated}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Link
+                        href={`/projects/${project.id}`}
+                        className="rounded border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-200 hover:border-zinc-700 hover:text-white"
+                      >
+                        Open Cockpit
+                      </Link>
                     </div>
                   </div>
-                </Link>
-              </motion.div>
-            ))}
-          </div>
-        )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </main>
   );
