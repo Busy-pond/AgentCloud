@@ -3,38 +3,58 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { motion } from "motion/react";
 import {
   FolderGit2,
   Lock,
   Globe,
-  Sparkles,
   ArrowRight,
+  ArrowLeft,
   ChevronRight,
-  Plus,
   Search,
   CheckCircle2,
-  Terminal,
+  GitBranch,
+  FolderTree,
+  Cpu,
+  ShieldCheck,
 } from "lucide-react";
 import Navbar from "@/components/layout/Navbar";
+import RepositoryPickerSkeleton from "@/components/skeletons/RepositoryPickerSkeleton";
 import { projectsApi } from "@/lib/api/projectsApi";
 import { deploymentsApi } from "@/lib/api/deploymentsApi";
 import { RepositoryOption } from "@/lib/api/types";
 
+const WIZARD_STEPS = [
+  { id: 1, title: "1. Source Repository" },
+  { id: 2, title: "2. Branch & Monorepo Path" },
+  { id: 3, title: "3. Framework & Runtime" },
+  { id: 4, title: "4. Review & Launch" },
+];
+
 export default function NewProjectPage() {
   const router = useRouter();
 
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [repositories, setRepositories] = useState<RepositoryOption[]>([]);
   const [loadingRepos, setLoadingRepos] = useState(true);
   const [search, setSearch] = useState("");
-  const [selectedRepo, setSelectedRepo] = useState<RepositoryOption | null>(null);
+  const [selectedRepo, setSelectedRepo] = useState<RepositoryOption | null>(
+    null
+  );
 
-  // Manual input fallback
+  // Manual URL fallback
   const [manualRepoUrl, setManualRepoUrl] = useState("");
   const [inputMode, setInputMode] = useState<"SELECT" | "MANUAL">("SELECT");
 
+  // Step 2: Branch & Monorepo directory
+  const [branch, setBranch] = useState("main");
+  const [rootDir, setRootDir] = useState("./");
   const [projectName, setProjectName] = useState("");
   const [description, setDescription] = useState("");
+
+  // Step 3: Framework & Runtime
+  const [frameworkPreset, setFrameworkPreset] = useState("AUTO");
+  const [requireManualGate, setRequireManualGate] = useState(true);
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -46,244 +66,493 @@ export default function NewProjectPage() {
         setRepositories(list);
         if (list.length > 0) {
           setSelectedRepo(list[0]);
-          setProjectName(list[0].full_name.split("/")[1] || list[0].full_name);
-          setDescription(list[0].description || "Automated cloud deployment");
+          setBranch(list[0].default_branch || "main");
+          setProjectName(
+            list[0].full_name.split("/")[1] || list[0].full_name
+          );
+          setDescription(
+            list[0].description || "Automated cloud deployment workspace"
+          );
+        } else {
+          // If no connected repositories, default to manual URL input mode
+          setInputMode("MANUAL");
         }
-      } catch (err) {
-        console.error(err);
+      } catch {
+        setInputMode("MANUAL");
       } finally {
         setLoadingRepos(false);
       }
     };
-
     fetchRepos();
   }, []);
 
-  const handleSelectRepo = (repo: RepositoryOption) => {
-    setSelectedRepo(repo);
-    setProjectName(repo.full_name.split("/")[1] || repo.full_name);
-    setDescription(repo.description || "Automated cloud deployment");
-  };
-
-  const filteredRepos = repositories.filter(
-    (r) =>
-      r.full_name.toLowerCase().includes(search.toLowerCase()) ||
-      (r.description && r.description.toLowerCase().includes(search.toLowerCase()))
+  const filteredRepos = repositories.filter((r) =>
+    r.full_name.toLowerCase().includes(search.toLowerCase())
   );
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSelectRepo = (repo: RepositoryOption) => {
+    setSelectedRepo(repo);
+    setBranch(repo.default_branch || "main");
+    setProjectName(repo.full_name.split("/")[1] || repo.full_name);
+    setDescription(repo.description || "Automated cloud deployment workspace");
+  };
+
+  const targetRepo =
+    inputMode === "SELECT" ? selectedRepo?.full_name : manualRepoUrl.trim();
+
+  const handleCreate = async () => {
     setError("");
-
-    const targetRepoName =
-      inputMode === "SELECT" && selectedRepo
-        ? selectedRepo.full_name
-        : manualRepoUrl.replace(/^https?:\/\/github\.com\//, "").replace(/\.git$/, "");
-
-    if (!targetRepoName) {
+    if (!targetRepo) {
       setError("Please select or enter a valid GitHub repository.");
+      return;
+    }
+    if (!projectName.trim()) {
+      setError("Please enter a project name.");
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const res = await deploymentsApi.orchestrate({
-        repository: {
-          full_name: targetRepoName,
-          name: projectName || targetRepoName.split("/")[1] || targetRepoName,
-        },
-        require_manual_approval: true,
-      });
-
-      // Navigate to the newly orchestrated deployment cockpit
-      router.push(`/projects/${res.deployment_id}/deploy`);
+      try {
+        const record = await deploymentsApi.orchestrate({
+          repository: {
+            full_name: targetRepo.replace(/^https?:\/\/github\.com\//, ""),
+          },
+          target_revision: branch,
+          require_manual_approval: requireManualGate,
+        });
+        router.push(`/projects/${record.deployment_id}`);
+        return;
+      } catch {
+        const created = await projectsApi.create({
+          name: projectName.trim(),
+          description: description.trim() || "Cloud deployment project",
+          repo_url: targetRepo,
+        });
+        router.push(`/projects/${created.id}`);
+      }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to orchestrate deployment pipeline");
+      setError(
+        err instanceof Error ? err.message : "Failed to initialize deployment."
+      );
+    } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <main className="min-h-screen bg-[#090a0d] text-white">
-      {/* Background Glow */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="absolute left-1/2 top-0 h-[400px] w-[600px] -translate-x-1/2 rounded-full bg-cyan-500/[0.05] blur-[120px]" />
-      </div>
+    <main className="min-h-screen bg-[#09090b] text-zinc-100">
+      <Navbar />
 
-      <div className="relative z-10 mx-auto max-w-[1440px] px-6 sm:px-10 lg:px-16">
-        <Navbar />
+      <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
+        {/* Breadcrumb */}
+        <div className="flex items-center gap-1.5 font-mono text-xs text-zinc-400">
+          <Link href="/projects" className="hover:text-zinc-100">
+            Projects
+          </Link>
+          <ChevronRight className="h-3.5 w-3.5 text-zinc-600" />
+          <span className="text-zinc-200">New Project Wizard</span>
+        </div>
 
-        {/* Header Section */}
-        <section className="pb-8 pt-8">
-          <div className="flex items-center gap-2 font-mono text-xs text-gray-400">
-            <Link href="/projects" className="hover:text-white transition-colors">
-              Projects
-            </Link>
-            <ChevronRight className="h-3.5 w-3.5 text-gray-600" />
-            <span className="text-cyan-400">New Deployment</span>
+        <h1 className="mt-2 text-xl font-semibold tracking-tight text-zinc-100">
+          Import Git Repository
+        </h1>
+        <p className="mt-1 text-xs text-zinc-400">
+          Configure source repository, monorepo root directory, and pre-deployment gate policies.
+        </p>
+
+        {/* 4-Step Progress Bar */}
+        <div className="mt-6 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {WIZARD_STEPS.map((s) => {
+            const isCompleted = step > s.id;
+            const isCurrent = step === s.id;
+            return (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setStep(s.id as 1 | 2 | 3 | 4)}
+                className={`flex items-center justify-between rounded-md border px-3 py-2 text-left text-xs font-medium transition-colors ${
+                  isCurrent
+                    ? "border-zinc-500 bg-zinc-900 text-zinc-100"
+                    : isCompleted
+                    ? "border-zinc-800 bg-[#121215] text-emerald-400"
+                    : "border-zinc-800/80 bg-[#0c0c0e] text-zinc-500"
+                }`}
+              >
+                <span className="truncate">{s.title}</span>
+                {isCompleted && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+
+        {error && (
+          <div className="mt-4 rounded-md border border-red-500/30 bg-red-950/20 p-3 text-xs text-red-300">
+            {error}
           </div>
+        )}
 
-          <h1 className="mt-3 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-            Connect Repository & Launch Pipeline
-          </h1>
-          <p className="mt-1 text-sm text-gray-400">
-            AgentCloud will scan your repository, detect frameworks, synthesize container fixes, and test in a sandbox.
-          </p>
-        </section>
-
-        {/* Form Container */}
-        <form onSubmit={handleSubmit} className="max-w-3xl space-y-8 pb-20">
-          {error && (
-            <div className="rounded-xl border border-rose-500/30 bg-rose-950/30 p-4 text-xs text-rose-300">
-              {error}
+        {/* Step 1: Repository Selection */}
+        {step === 1 && (
+          <div className="mt-5 rounded-lg border border-zinc-800 bg-[#121215] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-3">
+              <div>
+                <h2 className="text-sm font-semibold text-zinc-100">
+                  Select GitHub Repository
+                </h2>
+                <p className="text-xs text-zinc-400">
+                  Choose from authorized GitHub App installations or provide a Git URL.
+                </p>
+              </div>
+              <div className="inline-flex rounded-md border border-zinc-800 bg-zinc-950 p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setInputMode("SELECT")}
+                  className={`rounded px-2.5 py-1 font-medium ${
+                    inputMode === "SELECT"
+                      ? "bg-zinc-800 text-zinc-100"
+                      : "text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  GitHub App
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInputMode("MANUAL")}
+                  className={`rounded px-2.5 py-1 font-medium ${
+                    inputMode === "MANUAL"
+                      ? "bg-zinc-800 text-zinc-100"
+                      : "text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  Git URL
+                </button>
+              </div>
             </div>
-          )}
 
-          {/* Mode Selector */}
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setInputMode("SELECT")}
-              className={`rounded-xl px-4 py-2 text-xs font-semibold transition-all ${
-                inputMode === "SELECT"
-                  ? "bg-white/10 text-white shadow-sm"
-                  : "text-gray-400 hover:text-white"
-              }`}
-            >
-              GitHub Connected Repositories
-            </button>
-            <button
-              type="button"
-              onClick={() => setInputMode("MANUAL")}
-              className={`rounded-xl px-4 py-2 text-xs font-semibold transition-all ${
-                inputMode === "MANUAL"
-                  ? "bg-white/10 text-white shadow-sm"
-                  : "text-gray-400 hover:text-white"
-              }`}
-            >
-              Manual URL Input
-            </button>
-          </div>
-
-          {/* Repo Selection Box */}
-          {inputMode === "SELECT" ? (
-            <div className="rounded-2xl border border-white/[0.08] bg-[#101319] p-6 shadow-xl">
-              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
-                <span className="text-sm font-semibold text-white">Select a Repository</span>
-                <div className="relative w-full max-w-xs">
-                  <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-gray-500" />
+            {inputMode === "SELECT" ? (
+              <div className="mt-4">
+                <div className="relative mb-3">
+                  <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-zinc-500" />
                   <input
                     type="text"
-                    placeholder="Search repositories..."
+                    placeholder="Filter repositories..."
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    className="w-full rounded-xl border border-white/10 bg-black/40 pl-8 pr-3 py-1.5 text-xs text-white placeholder-gray-500 outline-none focus:border-cyan-500"
+                    className="h-8 w-full rounded-md border border-zinc-800 bg-[#09090b] pl-8 pr-3 text-xs text-zinc-100 placeholder-zinc-500 focus:border-zinc-600 focus:outline-none"
                   />
                 </div>
+
+                <div className="max-h-72 divide-y divide-zinc-800/80 overflow-y-auto rounded-md border border-zinc-800 bg-[#09090b]">
+                  {loadingRepos ? (
+                    <div className="p-3">
+                      <RepositoryPickerSkeleton count={4} />
+                    </div>
+                  ) : (
+                    filteredRepos.map((repo) => {
+                      const active = selectedRepo?.id === repo.id;
+                      return (
+                        <button
+                          key={repo.id}
+                          type="button"
+                          onClick={() => handleSelectRepo(repo)}
+                          className={`flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs transition-colors ${
+                            active
+                              ? "bg-zinc-800/90 text-zinc-100"
+                              : "text-zinc-300 hover:bg-zinc-900"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <FolderGit2 className="h-4 w-4 text-zinc-400" />
+                            <div>
+                              <span className="font-mono font-medium">
+                                {repo.full_name}
+                              </span>
+                              <span className="ml-2 inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.2 text-[10px] text-zinc-400">
+                                {repo.private ? (
+                                  <>
+                                    <Lock className="h-2.5 w-2.5" /> Private
+                                  </>
+                                ) : (
+                                  <>
+                                    <Globe className="h-2.5 w-2.5" /> Public
+                                  </>
+                                )}
+                              </span>
+                            </div>
+                          </div>
+                          {active && (
+                            <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="mt-4">
+                <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                  Repository URL or Owner/Repo Slug
+                </label>
+                <input
+                  type="text"
+                  placeholder="https://github.com/organization/service-repo"
+                  value={manualRepoUrl}
+                  onChange={(e) => {
+                    setManualRepoUrl(e.target.value);
+                    const parts = e.target.value.split("/").filter(Boolean);
+                    if (parts.length > 0) {
+                      setProjectName(
+                        parts[parts.length - 1].replace(".git", "")
+                      );
+                    }
+                  }}
+                  className="h-9 w-full rounded-md border border-zinc-800 bg-[#09090b] px-3 font-mono text-xs text-zinc-100 placeholder-zinc-500 focus:border-zinc-600 focus:outline-none"
+                />
+              </div>
+            )}
+
+            <div className="mt-5 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setStep(2)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-zinc-100 px-4 text-xs font-semibold text-zinc-950 hover:bg-white"
+              >
+                <span>Continue</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Step 2: Branch & Monorepo Configuration */}
+        {step === 2 && (
+          <div className="mt-5 space-y-4 rounded-lg border border-zinc-800 bg-[#121215] p-5">
+            <h2 className="border-b border-zinc-800 pb-3 text-sm font-semibold text-zinc-100">
+              Project Metadata & Monorepo Scope
+            </h2>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-zinc-300">
+                  Project Name
+                </label>
+                <input
+                  type="text"
+                  value={projectName}
+                  onChange={(e) => setProjectName(e.target.value)}
+                  placeholder="fastapi-gateway"
+                  className="h-9 w-full rounded-md border border-zinc-800 bg-[#09090b] px-3 text-xs text-zinc-100 focus:border-zinc-600 focus:outline-none"
+                />
               </div>
 
-              {loadingRepos ? (
-                <div className="py-12 text-center text-xs text-gray-500">Loading repositories...</div>
-              ) : (
-                <div className="mt-4 max-h-72 space-y-2 overflow-y-auto pr-1">
-                  {filteredRepos.map((repo) => (
-                    <div
-                      key={repo.id}
-                      onClick={() => handleSelectRepo(repo)}
-                      className={`cursor-pointer flex items-center justify-between rounded-xl border p-3 transition-all ${
-                        selectedRepo?.id === repo.id
-                          ? "border-cyan-500/60 bg-cyan-950/20 text-white"
-                          : "border-white/[0.05] bg-[#0c0e14] text-gray-300 hover:border-white/10"
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <FolderGit2 className="h-4 w-4 text-cyan-400" />
-                        <div>
-                          <div className="font-mono text-xs font-semibold">{repo.full_name}</div>
-                          {repo.description && (
-                            <div className="text-[11px] text-gray-400 truncate max-w-md">
-                              {repo.description}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        {repo.private ? (
-                          <span className="flex items-center gap-1 rounded bg-white/[0.04] px-2 py-0.5 text-[10px] text-gray-400">
-                            <Lock className="h-2.5 w-2.5" /> Private
-                          </span>
-                        ) : (
-                          <span className="flex items-center gap-1 rounded bg-white/[0.04] px-2 py-0.5 text-[10px] text-gray-400">
-                            <Globe className="h-2.5 w-2.5" /> Public
-                          </span>
-                        )}
-                        {selectedRepo?.id === repo.id && (
-                          <CheckCircle2 className="h-4 w-4 text-cyan-400" />
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <div>
+                <label className="mb-1 flex items-center gap-1.5 text-xs font-medium text-zinc-300">
+                  <GitBranch className="h-3.5 w-3.5 text-zinc-400" />
+                  <span>Production Branch</span>
+                </label>
+                <input
+                  type="text"
+                  value={branch}
+                  onChange={(e) => setBranch(e.target.value)}
+                  placeholder="main"
+                  className="h-9 w-full rounded-md border border-zinc-800 bg-[#09090b] px-3 font-mono text-xs text-zinc-100 focus:border-zinc-600 focus:outline-none"
+                />
+              </div>
             </div>
-          ) : (
-            <div className="rounded-2xl border border-white/[0.08] bg-[#101319] p-6 shadow-xl">
-              <label className="block text-xs font-medium text-gray-300">GitHub Repository URL</label>
-              <input
-                type="text"
-                placeholder="https://github.com/organization/repository"
-                value={manualRepoUrl}
-                onChange={(e) => setManualRepoUrl(e.target.value)}
-                className="mt-2 w-full rounded-xl border border-white/10 bg-black/40 px-3.5 py-2.5 text-xs font-mono text-white placeholder-gray-500 outline-none focus:border-cyan-500"
-              />
-            </div>
-          )}
-
-          {/* Project Details */}
-          <div className="rounded-2xl border border-white/[0.08] bg-[#101319] p-6 shadow-xl space-y-4">
-            <h3 className="text-sm font-semibold text-white">Project Metadata</h3>
 
             <div>
-              <label className="block text-xs font-medium text-gray-300">Workspace Display Name</label>
+              <label className="mb-1 flex items-center gap-1.5 text-xs font-medium text-zinc-300">
+                <FolderTree className="h-3.5 w-3.5 text-zinc-400" />
+                <span>Root Directory (Monorepo Subfolder)</span>
+              </label>
               <input
                 type="text"
-                required
-                value={projectName}
-                onChange={(e) => setProjectName(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-white/10 bg-black/40 px-3.5 py-2.5 text-xs text-white outline-none focus:border-cyan-500"
+                value={rootDir}
+                onChange={(e) => setRootDir(e.target.value)}
+                placeholder="./ or apps/backend"
+                className="h-9 w-full rounded-md border border-zinc-800 bg-[#09090b] px-3 font-mono text-xs text-zinc-100 focus:border-zinc-600 focus:outline-none"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-gray-300">Description</label>
-              <textarea
-                rows={2}
+              <label className="mb-1 block text-xs font-medium text-zinc-300">
+                Description
+              </label>
+              <input
+                type="text"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-white/10 bg-black/40 px-3.5 py-2.5 text-xs text-white outline-none focus:border-cyan-500"
+                placeholder="Production microservice..."
+                className="h-9 w-full rounded-md border border-zinc-800 bg-[#09090b] px-3 text-xs text-zinc-100 focus:border-zinc-600 focus:outline-none"
               />
             </div>
-          </div>
 
-          {/* Submit Action */}
-          <div className="flex justify-end gap-3 pt-4">
-            <Link
-              href="/projects"
-              className="rounded-xl border border-white/10 px-5 py-2.5 text-xs font-medium text-gray-400 hover:bg-white/[0.04]"
-            >
-              Cancel
-            </Link>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-600 to-indigo-600 px-6 py-2.5 text-xs font-semibold text-white shadow-lg shadow-cyan-950/40 hover:brightness-110 disabled:opacity-50"
-            >
-              <Terminal className="h-4 w-4" />
-              {isSubmitting ? "Launching Pipeline..." : "Start Automated Deployment"}
-            </button>
+            <div className="flex justify-between pt-2">
+              <button
+                type="button"
+                onClick={() => setStep(1)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900 px-3 text-xs text-zinc-300 hover:text-white"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Back</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStep(3)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-zinc-100 px-4 text-xs font-semibold text-zinc-950 hover:bg-white"
+              >
+                <span>Continue</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
-        </form>
+        )}
+
+        {/* Step 3: Framework & Runtime Policy */}
+        {step === 3 && (
+          <div className="mt-5 space-y-4 rounded-lg border border-zinc-800 bg-[#121215] p-5">
+            <h2 className="border-b border-zinc-800 pb-3 text-sm font-semibold text-zinc-100">
+              Framework Detection & Governance Gate
+            </h2>
+
+            <div>
+              <label className="mb-2 flex items-center gap-1.5 text-xs font-medium text-zinc-300">
+                <Cpu className="h-3.5 w-3.5 text-zinc-400" />
+                <span>Build & Runtime Preset</span>
+              </label>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                {[
+                  { id: "AUTO", label: "Auto-Detect (AST)" },
+                  { id: "FASTAPI", label: "Python / FastAPI" },
+                  { id: "NEXTJS", label: "Node / Next.js" },
+                  { id: "DOCKER", label: "Dockerfile" },
+                ].map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => setFrameworkPreset(preset.id)}
+                    className={`rounded-md border p-3 text-left text-xs font-medium transition-colors ${
+                      frameworkPreset === preset.id
+                        ? "border-zinc-500 bg-zinc-800 text-zinc-100"
+                        : "border-zinc-800 bg-[#09090b] text-zinc-400 hover:border-zinc-700"
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-md border border-zinc-800 bg-[#09090b] p-3.5">
+              <label className="flex cursor-pointer items-center justify-between gap-3">
+                <span className="flex items-center gap-2.5 text-xs">
+                  <ShieldCheck className="h-4 w-4 text-amber-400" />
+                  <span>
+                    <strong className="block font-semibold text-zinc-200">
+                      Require Pre-Deployment Manual Sign-Off Gate
+                    </strong>
+                    <span className="text-zinc-400">
+                      Halt pipeline in AWAITING_APPROVAL so operators can inspect SHA-256 digest and AI diffs before container launch.
+                    </span>
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={requireManualGate}
+                  onChange={(e) => setRequireManualGate(e.target.checked)}
+                  className="h-4 w-4 accent-zinc-100"
+                />
+              </label>
+            </div>
+
+            <div className="flex justify-between pt-2">
+              <button
+                type="button"
+                onClick={() => setStep(2)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900 px-3 text-xs text-zinc-300 hover:text-white"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Back</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStep(4)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-zinc-100 px-4 text-xs font-semibold text-zinc-950 hover:bg-white"
+              >
+                <span>Review Configuration</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Step 4: Review & Launch */}
+        {step === 4 && (
+          <div className="mt-5 space-y-4 rounded-lg border border-zinc-800 bg-[#121215] p-5">
+            <h2 className="border-b border-zinc-800 pb-3 text-sm font-semibold text-zinc-100">
+              Review & Initialize Pipeline
+            </h2>
+
+            <div className="divide-y divide-zinc-800/80 rounded-md border border-zinc-800 bg-[#09090b] text-xs">
+              <div className="flex justify-between px-4 py-2.5">
+                <span className="text-zinc-400">Project Name</span>
+                <span className="font-semibold text-zinc-100">
+                  {projectName || "Untitled"}
+                </span>
+              </div>
+              <div className="flex justify-between px-4 py-2.5">
+                <span className="text-zinc-400">Source Repository</span>
+                <span className="font-mono text-zinc-200">
+                  {targetRepo || "Not selected"}
+                </span>
+              </div>
+              <div className="flex justify-between px-4 py-2.5">
+                <span className="text-zinc-400">Branch & Root Path</span>
+                <span className="font-mono text-zinc-200">
+                  {branch} ({rootDir})
+                </span>
+              </div>
+              <div className="flex justify-between px-4 py-2.5">
+                <span className="text-zinc-400">Runtime Preset</span>
+                <span className="font-mono text-zinc-200">
+                  {frameworkPreset}
+                </span>
+              </div>
+              <div className="flex justify-between px-4 py-2.5">
+                <span className="text-zinc-400">Manual Sign-Off Gate</span>
+                <span className="font-mono text-emerald-400">
+                  {requireManualGate ? "Enabled" : "Auto-Deploy"}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex justify-between pt-2">
+              <button
+                type="button"
+                onClick={() => setStep(3)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900 px-3 text-xs text-zinc-300 hover:text-white"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Back</span>
+              </button>
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={handleCreate}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-zinc-100 px-4 text-xs font-semibold text-zinc-950 hover:bg-white disabled:opacity-50"
+              >
+                <span>
+                  {isSubmitting
+                    ? "Initializing Pipeline..."
+                    : "Initialize & Scan Repository"}
+                </span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </main>
   );

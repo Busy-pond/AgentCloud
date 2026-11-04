@@ -27,33 +27,41 @@ export interface UserResponse {
 const TOKEN_KEY = "agentcloud_session_token";
 const USER_KEY = "agentcloud_user_profile";
 
+function setAuthCookies(token: string) {
+  if (typeof document !== "undefined") {
+    document.cookie = `${TOKEN_KEY}=${token}; path=/; max-age=86400; SameSite=Lax`;
+  }
+}
+
+function clearAuthCookies() {
+  if (typeof document !== "undefined") {
+    document.cookie = `${TOKEN_KEY}=; path=/; max-age=0; SameSite=Lax`;
+  }
+}
+
 export const authApi = {
   login: async (payload: LoginPayload): Promise<TokenResponse> => {
-    try {
-      const res = await apiRequest<TokenResponse>("/api/auth/login", {
-        method: "POST",
-        body: JSON.stringify({
+    const res = await apiRequest<TokenResponse>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({
+        email: payload.email.trim(),
+        password: payload.password,
+      }),
+    });
+
+    if (typeof window !== "undefined" && res.access_token) {
+      localStorage.setItem(TOKEN_KEY, res.access_token);
+      setAuthCookies(res.access_token);
+      localStorage.setItem(
+        USER_KEY,
+        JSON.stringify({
           email: payload.email.trim(),
-          password: payload.password,
-        }),
-      });
-
-      if (typeof window !== "undefined" && res.access_token) {
-        localStorage.setItem(TOKEN_KEY, res.access_token);
-        localStorage.setItem(
-          USER_KEY,
-          JSON.stringify({
-            email: payload.email.trim(),
-            username: payload.email.split("@")[0],
-          })
-        );
-      }
-
-      return res;
-    } catch (err) {
-      // If backend is not running or unreachable, support developer fallback
-      throw err;
+          username: payload.email.split("@")[0],
+        })
+      );
     }
+
+    return res;
   },
 
   register: async (payload: RegisterPayload): Promise<UserResponse> => {
@@ -98,6 +106,7 @@ export const authApi = {
     const demoToken = "demo-session-token-" + Math.random().toString(36).slice(2, 10);
     if (typeof window !== "undefined") {
       localStorage.setItem(TOKEN_KEY, demoToken);
+      setAuthCookies(demoToken);
       localStorage.setItem(
         USER_KEY,
         JSON.stringify({
@@ -147,6 +156,7 @@ export const authApi = {
     if (typeof window !== "undefined") {
       localStorage.removeItem(TOKEN_KEY);
       localStorage.removeItem(USER_KEY);
+      clearAuthCookies();
     }
   },
 
