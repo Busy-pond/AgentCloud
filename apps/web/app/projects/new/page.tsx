@@ -18,6 +18,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import Navbar from "@/components/layout/Navbar";
+import RepositoryPickerSkeleton from "@/components/skeletons/RepositoryPickerSkeleton";
 import { projectsApi } from "@/lib/api/projectsApi";
 import { deploymentsApi } from "@/lib/api/deploymentsApi";
 import { RepositoryOption } from "@/lib/api/types";
@@ -244,8 +245,8 @@ export default function NewProjectPage() {
 
                 <div className="max-h-72 divide-y divide-zinc-800/80 overflow-y-auto rounded-md border border-zinc-800 bg-[#09090b]">
                   {loadingRepos ? (
-                    <div className="p-6 text-center text-xs text-zinc-500">
-                      Loading authorized GitHub repositories...
+                    <div className="p-3">
+                      <RepositoryPickerSkeleton count={4} />
                     </div>
                   ) : (
                     filteredRepos.map((repo) => {

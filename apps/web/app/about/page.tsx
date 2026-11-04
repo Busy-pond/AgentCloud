@@ -2,28 +2,32 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import Navbar from "@/components/layout/Navbar";
+import PublicNavbar from "@/components/layout/PublicNavbar";
 
 const features = [
   {
+    id: "ast-scanner",
     number: "01",
     title: "Repository Connection & AST Scan",
     description:
       "Connect GitHub repositories and run automated static analysis across frameworks, databases, and environment specifications.",
   },
   {
+    id: "sandboxes",
     number: "02",
     title: "Isolated Ephemeral Sandboxes",
     description:
       "Build and smoke-test every commit inside resource-capped Docker containers with live ANSI terminal telemetry.",
   },
   {
+    id: "ai-remediation",
     number: "03",
     title: "Autonomous AI Remediation",
     description:
       "Synthesize minimal, verifiable diffs across up to 3 repair iterations to resolve containerization and runtime blockers.",
   },
   {
+    id: "gatekeeper",
     number: "04",
     title: "Cryptographic Pre-Deployment Gate",
     description:
@@ -85,7 +89,7 @@ const teamMembers = [
 export default function AboutPage() {
   return (
     <main className="min-h-screen bg-[#09090b] text-zinc-100">
-      <Navbar />
+      <PublicNavbar />
 
       <div className="mx-auto max-w-[1440px] px-4 py-10 sm:px-6">
         {/* Hero */}
@@ -120,7 +124,7 @@ export default function AboutPage() {
         </section>
 
         {/* Architecture Pillars */}
-        <section className="border-b border-zinc-800 py-10">
+        <section id="architecture" className="border-b border-zinc-800 py-10">
           <h2 className="text-base font-semibold text-zinc-100">
             4-Phase Execution Architecture
           </h2>
@@ -128,7 +132,8 @@ export default function AboutPage() {
             {features.map((f) => (
               <div
                 key={f.number}
-                className="rounded-lg border border-zinc-800 bg-[#121215] p-4"
+                id={f.id}
+                className="scroll-mt-20 rounded-lg border border-zinc-800 bg-[#121215] p-4 transition-colors hover:border-zinc-700"
               >
                 <span className="font-mono text-xs text-zinc-500">
                   Phase {f.number}
@@ -142,6 +147,31 @@ export default function AboutPage() {
               </div>
             ))}
           </div>
+        </section>
+
+        {/* Technical Deep Dive Specifications */}
+        <section id="pipeline-spec" className="scroll-mt-20 border-b border-zinc-800 py-10">
+          <h2 className="text-base font-semibold text-zinc-100">
+            16-State OCC Finite State Machine
+          </h2>
+          <p className="mt-1 text-xs text-zinc-400">
+            Every deployment follows strict Optimistic Concurrency Control transitions across 16 discrete states, eliminating race conditions between sandbox runners and cluster agents.
+          </p>
+          <div className="mt-4 overflow-hidden rounded-lg border border-zinc-800 bg-[#121215] p-4 font-mono text-xs text-zinc-300">
+            <span className="text-zinc-500">// Pipeline State Sequence</span>
+            <p className="mt-2 text-zinc-200">
+              QUEUED → SCANNING → SANDBOX_PROVISIONING → BUILDING → TESTING → REMEDIATING → AWAITING_APPROVAL → DEPLOYING → RUNNING
+            </p>
+          </div>
+        </section>
+
+        <section id="sse-telemetry" className="scroll-mt-20 border-b border-zinc-800 py-10">
+          <h2 className="text-base font-semibold text-zinc-100">
+            Real-Time SSE Log Streaming Engine
+          </h2>
+          <p className="mt-1 text-xs text-zinc-400">
+            Live container stdout/stderr is buffered into Redis Pub/Sub channels and multiplexed directly over Server-Sent Events to the client ANSI terminal with sub-50ms latency.
+          </p>
         </section>
 
         {/* Engineering Team */}

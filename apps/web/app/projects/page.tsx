@@ -17,6 +17,8 @@ import {
 } from "lucide-react";
 import Navbar from "@/components/layout/Navbar";
 import StatusBadge from "@/components/ui/StatusBadge";
+import ProjectTableSkeleton from "@/components/skeletons/ProjectTableSkeleton";
+import ProjectCardGridSkeleton from "@/components/skeletons/ProjectCardGridSkeleton";
 import { projectsApi } from "@/lib/api/projectsApi";
 import { Project } from "@/lib/api/types";
 
@@ -206,14 +208,11 @@ export default function ProjectsPage() {
         {/* Projects List / Grid */}
         <div className="mt-4">
           {loading ? (
-            <div className="space-y-2 rounded-lg border border-zinc-800 bg-[#121215] p-4">
-              {[1, 2, 3, 4].map((n) => (
-                <div
-                  key={n}
-                  className="h-10 w-full animate-pulse rounded bg-zinc-800/40"
-                />
-              ))}
-            </div>
+            viewMode === "table" ? (
+              <ProjectTableSkeleton rows={5} />
+            ) : (
+              <ProjectCardGridSkeleton count={6} />
+            )
           ) : filteredProjects.length === 0 ? (
             <div className="rounded-lg border border-zinc-800 bg-[#121215] py-16 text-center">
               <FolderGit2 className="mx-auto h-7 w-7 text-zinc-500" />

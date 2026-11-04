@@ -126,3 +126,78 @@
     scroll-behavior: smooth;
   }
 }
+
+/* Custom Subtle Technical Animations for AgentCloud Architecture */
+@keyframes scanSweep {
+  0% {
+    transform: translateY(0%);
+    opacity: 0.15;
+  }
+  50% {
+    transform: translateY(180%);
+    opacity: 0.8;
+  }
+  100% {
+    transform: translateY(0%);
+    opacity: 0.15;
+  }
+}
+
+@keyframes dashFlow {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes packetPulse {
+  0%, 100% {
+    opacity: 0.2;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.05);
+  }
+}
+
+@keyframes loopOrbit {
+  0% {
+    stroke-dashoffset: 100;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-scan-sweep {
+  animation: scanSweep 3.5s ease-in-out infinite;
+}
+
+.animate-dash-flow {
+  animation: dashFlow 2s linear infinite;
+}
+
+.animate-packet-pulse {
+  animation: packetPulse 2.5s ease-in-out infinite;
+}
+
+.animate-loop-orbit {
+  animation: loopOrbit 4s linear infinite;
+}
+
+/* Shimmer Wave for Custom Skeletonisers */
+@keyframes shimmerWave {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.animate-shimmer-wave {
+  animation: shimmerWave 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}

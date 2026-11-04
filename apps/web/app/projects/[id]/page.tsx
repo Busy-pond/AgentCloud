@@ -6,6 +6,7 @@ import Navbar from "@/components/layout/Navbar";
 import ProjectWorkspaceHeader from "@/components/deployment/ProjectWorkspaceHeader";
 import RepositoryScannerView from "@/components/scanner/RepositoryScannerView";
 import FinalDeploymentView from "@/components/deployment/FinalDeploymentView";
+import WorkspaceCockpitSkeleton from "@/components/skeletons/WorkspaceCockpitSkeleton";
 import { deploymentsApi } from "@/lib/api/deploymentsApi";
 import { projectsApi } from "@/lib/api/projectsApi";
 import { DeploymentRecord, Project } from "@/lib/api/types";
@@ -16,6 +17,7 @@ function ProjectDetailContent() {
 
   const [project, setProject] = useState<Project | null>(null);
   const [deployment, setDeployment] = useState<DeploymentRecord | null>(null);
+  const [loading, setLoading] = useState(true);
 
   const loadData = async () => {
     if (!id) return;
@@ -38,6 +40,8 @@ function ProjectDetailContent() {
       }
     } catch (err) {
       console.error("Error loading project:", err);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -49,28 +53,34 @@ function ProjectDetailContent() {
     <main className="min-h-screen bg-[#09090b] text-zinc-100">
       <Navbar />
 
-      <div className="mx-auto max-w-[1440px] px-4 sm:px-6">
-        <ProjectWorkspaceHeader
-          projectId={id}
-          activeTab="overview"
-          project={project}
-          deployment={deployment}
-          onRefresh={loadData}
-        />
+      <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
+        {loading ? (
+          <WorkspaceCockpitSkeleton />
+        ) : (
+          <>
+            <ProjectWorkspaceHeader
+              projectId={id}
+              activeTab="overview"
+              project={project}
+              deployment={deployment}
+              onRefresh={loadData}
+            />
 
-        <section className="space-y-6 py-6 pb-20">
-          <RepositoryScannerView
-            deploymentId={id}
-            scanReport={deployment?.scan_report}
-            onRefresh={loadData}
-          />
+            <section className="space-y-6 py-6 pb-20">
+              <RepositoryScannerView
+                deploymentId={id}
+                scanReport={deployment?.scan_report}
+                onRefresh={loadData}
+              />
 
-          <FinalDeploymentView
-            deploymentId={id}
-            deployment={deployment}
-            onRefresh={loadData}
-          />
-        </section>
+              <FinalDeploymentView
+                deploymentId={id}
+                deployment={deployment}
+                onRefresh={loadData}
+              />
+            </section>
+          </>
+        )}
       </div>
     </main>
   );

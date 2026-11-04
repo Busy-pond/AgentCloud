@@ -3,6 +3,7 @@
 import Link from "next/link";
 import {
   ArrowRight,
+  ArrowUpRight,
   FolderGit2,
   Terminal,
   Sparkles,
@@ -11,21 +12,30 @@ import {
   GitCommit,
   Activity,
 } from "lucide-react";
-import Navbar from "@/components/layout/Navbar";
+import PublicNavbar from "@/components/layout/PublicNavbar";
 import StatusBadge from "@/components/ui/StatusBadge";
+import InteractiveConsolePreview from "@/components/deployment/InteractiveConsolePreview";
+import AstScannerGraphic from "@/components/graphics/AstScannerGraphic";
+import SandboxEnclaveGraphic from "@/components/graphics/SandboxEnclaveGraphic";
+import RemediationLoopGraphic from "@/components/graphics/RemediationLoopGraphic";
+import GatekeeperDigestGraphic from "@/components/graphics/GatekeeperDigestGraphic";
 
 const capabilities = [
   {
     code: "01",
     icon: FolderGit2,
     title: "AST & Dependency Scanner",
+    target: "/features/scanner",
+    graphic: AstScannerGraphic,
     description:
-      "Deep inspection of Python, Node.js, and Docker configurations to detect port mismatches, missing Dockerfiles, and environment secrets.",
+      "Deep static inspection of Python, Node.js, and Docker configurations to detect port mismatches, missing Dockerfiles, and secrets.",
   },
   {
     code: "02",
     icon: Terminal,
     title: "Isolated Ephemeral Sandboxes",
+    target: "/features/sandbox",
+    graphic: SandboxEnclaveGraphic,
     description:
       "Every revision builds and executes smoke tests inside resource-capped Docker containers with live ANSI stdout/stderr streaming.",
   },
@@ -33,6 +43,8 @@ const capabilities = [
     code: "03",
     icon: Sparkles,
     title: "Autonomous AI Remediation",
+    target: "/features/remediation",
+    graphic: RemediationLoopGraphic,
     description:
       "Iterative repair loop (up to 3 attempts) synthesizes minimal diffs and verifies fixes against the test runner before human sign-off.",
   },
@@ -40,6 +52,8 @@ const capabilities = [
     code: "04",
     icon: ShieldCheck,
     title: "Cryptographic Gatekeeper",
+    target: "/features/gatekeeper",
+    graphic: GatekeeperDigestGraphic,
     description:
       "Pre-deployment authorization locks onto verified SHA-256 artifact digests to guarantee zero divergence between test and production.",
   },
@@ -48,7 +62,7 @@ const capabilities = [
 export default function HomePage() {
   return (
     <main className="min-h-screen bg-[#09090b] text-zinc-100">
-      <Navbar />
+      <PublicNavbar />
 
       <div className="mx-auto max-w-[1440px] px-4 sm:px-6">
         {/* Hero Section */}
@@ -69,109 +83,55 @@ export default function HomePage() {
 
             <div className="mt-7 flex flex-wrap items-center gap-3">
               <Link
-                href="/projects"
+                href="/signup"
                 className="inline-flex h-9 items-center gap-2 rounded-md bg-zinc-100 px-4 text-xs font-semibold text-zinc-950 transition-colors hover:bg-white"
               >
-                <span>Open Projects Cockpit</span>
+                <span>Get Started Free</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
 
               <Link
-                href="/projects/new"
+                href="/login"
                 className="inline-flex h-9 items-center gap-2 rounded-md border border-zinc-800 bg-[#121215] px-4 text-xs font-medium text-zinc-200 transition-colors hover:border-zinc-700 hover:bg-zinc-900"
               >
-                <span>Import Repository</span>
+                <span>Sign In to Console</span>
               </Link>
             </div>
 
-            <div className="mt-7 flex flex-wrap items-center gap-5 font-mono text-xs text-zinc-400">
-              <span className="inline-flex items-center gap-1.5">
+            {/* Clickable Spec Pills */}
+            <div className="mt-7 flex flex-wrap items-center gap-3 font-mono text-xs text-zinc-400">
+              <Link
+                href="/about#pipeline-spec"
+                className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-[#121215] px-2.5 py-1 text-[11px] text-zinc-300 transition-colors hover:border-zinc-700 hover:text-white"
+              >
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
                 <span>16-State OCC Pipeline</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
+              </Link>
+              <Link
+                href="/about#sse-telemetry"
+                className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-[#121215] px-2.5 py-1 text-[11px] text-zinc-300 transition-colors hover:border-zinc-700 hover:text-white"
+              >
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
                 <span>Real-Time SSE Logs</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
+              </Link>
+              <Link
+                href="/about#gatekeeper"
+                className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-[#121215] px-2.5 py-1 text-[11px] text-zinc-300 transition-colors hover:border-zinc-700 hover:text-white"
+              >
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
                 <span>SHA-256 Gatekeeper</span>
-              </span>
+              </Link>
             </div>
           </div>
 
-          {/* High-Density Console Preview */}
+          {/* High-Density Interactive Console Preview */}
           <div className="lg:col-span-6">
-            <div className="overflow-hidden rounded-lg border border-zinc-800 bg-[#121215] shadow-2xl">
-              <div className="flex items-center justify-between border-b border-zinc-800 bg-[#0c0c0e] px-4 py-2.5 text-xs">
-                <div className="flex items-center gap-2 font-mono text-zinc-300">
-                  <Terminal className="h-3.5 w-3.5 text-zinc-400" />
-                  <span>agentcloud/fastapi-gateway</span>
-                  <span className="rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-[10px] text-zinc-400">
-                    <GitCommit className="mr-1 inline h-2.5 w-2.5" />
-                    e4b819f
-                  </span>
-                </div>
-                <StatusBadge state="RUNNING" size="sm" />
-              </div>
-
-              <div className="divide-y divide-zinc-800/80 p-4 font-mono text-xs">
-                <div className="grid grid-cols-4 gap-2 pb-3">
-                  <div className="rounded border border-zinc-800 bg-[#09090b] p-2.5">
-                    <span className="text-[10px] text-zinc-500">1. SCAN</span>
-                    <p className="mt-1 font-semibold text-emerald-400">
-                      ✓ Ready
-                    </p>
-                  </div>
-                  <div className="rounded border border-zinc-800 bg-[#09090b] p-2.5">
-                    <span className="text-[10px] text-zinc-500">2. SANDBOX</span>
-                    <p className="mt-1 font-semibold text-emerald-400">
-                      ✓ 24 Passed
-                    </p>
-                  </div>
-                  <div className="rounded border border-zinc-800 bg-[#09090b] p-2.5">
-                    <span className="text-[10px] text-zinc-500">3. AI PATCH</span>
-                    <p className="mt-1 font-semibold text-purple-400">
-                      +18 / -2
-                    </p>
-                  </div>
-                  <div className="rounded border border-zinc-800 bg-[#09090b] p-2.5">
-                    <span className="text-[10px] text-zinc-500">4. INGRESS</span>
-                    <p className="mt-1 font-semibold text-emerald-400">
-                      200 OK (12ms)
-                    </p>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5 pt-3 text-[11px] text-zinc-300">
-                  <div className="flex gap-2">
-                    <span className="text-zinc-500">14:02:18</span>
-                    <span className="text-blue-400">INFO</span>
-                    <span>Detected FastAPI + PostgreSQL 16 stack</span>
-                  </div>
-                  <div className="flex gap-2">
-                    <span className="text-zinc-500">14:02:21</span>
-                    <span className="text-purple-400">PATCH</span>
-                    <span>Synthesized multi-stage Dockerfile & non-root user</span>
-                  </div>
-                  <div className="flex gap-2">
-                    <span className="text-zinc-500">14:02:26</span>
-                    <span className="text-emerald-400">PASS</span>
-                    <span>Sandbox health probe verified on 0.0.0.0:8000</span>
-                  </div>
-                  <div className="flex gap-2">
-                    <span className="text-zinc-500">14:02:29</span>
-                    <span className="text-emerald-400">LIVE</span>
-                    <span>Signed digest sha256:7f83b165 deployed to production</span>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <InteractiveConsolePreview />
           </div>
         </section>
 
-        {/* Core Platform Capabilities */}
-        <section className="py-14">
+        {/* Core Platform Capabilities with Custom Animated SVG Architecture Visuals */}
+        <section id="features" className="py-14">
           <div className="flex items-center justify-between border-b border-zinc-800 pb-4">
             <div>
               <h2 className="text-lg font-semibold text-zinc-100">
@@ -182,38 +142,49 @@ export default function HomePage() {
               </p>
             </div>
             <Link
-              href="/about"
+              href="/about#architecture"
               className="font-mono text-xs text-zinc-400 hover:text-zinc-100"
             >
               Read System Specs →
             </Link>
           </div>
 
-          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {capabilities.map((cap) => {
               const Icon = cap.icon;
+              const Graphic = cap.graphic;
+
               return (
-                <div
+                <Link
                   key={cap.code}
-                  className="flex flex-col justify-between rounded-lg border border-zinc-800 bg-[#121215] p-4 transition-colors hover:border-zinc-700"
+                  href={cap.target}
+                  className="group flex flex-col justify-between rounded-lg border border-zinc-800 bg-[#121215] p-4 transition-all hover:border-zinc-700 hover:bg-[#151518]"
                 >
                   <div>
+                    {/* Header with Icon, Code & Jump Arrow */}
                     <div className="flex items-center justify-between">
-                      <span className="flex h-8 w-8 items-center justify-center rounded border border-zinc-700 bg-zinc-900 text-zinc-200">
+                      <span className="flex h-8 w-8 items-center justify-center rounded border border-zinc-700 bg-zinc-900 text-zinc-200 group-hover:border-zinc-600">
                         <Icon className="h-4 w-4" />
                       </span>
-                      <span className="font-mono text-[11px] text-zinc-500">
-                        {cap.code}
-                      </span>
+                      <div className="flex items-center gap-1.5 font-mono text-[11px] text-zinc-500">
+                        <span>{cap.code}</span>
+                        <ArrowUpRight className="h-3.5 w-3.5 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-zinc-200" />
+                      </div>
                     </div>
-                    <h3 className="mt-4 text-sm font-semibold text-zinc-100">
+
+                    {/* Custom Animated Technical Vector Asset */}
+                    <div className="mt-3.5 mb-3.5">
+                      <Graphic />
+                    </div>
+
+                    <h3 className="text-sm font-semibold text-zinc-100 group-hover:text-white">
                       {cap.title}
                     </h3>
                     <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
                       {cap.description}
                     </p>
                   </div>
-                </div>
+                </Link>
               );
             })}
           </div>
