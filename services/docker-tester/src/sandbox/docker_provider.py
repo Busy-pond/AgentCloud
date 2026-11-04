@@ -73,6 +73,20 @@ class DockerSandboxProvider(SandboxProvider):
         """Underlying Docker network instance (if created)."""
         return self._network
 
+    def attach(self, sandbox_id: str) -> None:
+        """Attach to an existing active container for this sandbox."""
+        self._sandbox_id = sandbox_id
+        cnt_name = sandbox_id if sandbox_id.startswith("sbx-cnt-") else f"sbx-cnt-{sandbox_id}"
+        try:
+            self._container = self.client.containers.get(cnt_name)
+            self._is_active = True
+        except Exception:
+            try:
+                self._container = self.client.containers.get(sandbox_id)
+                self._is_active = True
+            except Exception as e:
+                raise SandboxNotFoundError(f"Sandbox container for '{sandbox_id}' not found") from e
+
     def create(self, config: SandboxConfig) -> str:
         """Provision the isolated Docker sandbox environment.
         
