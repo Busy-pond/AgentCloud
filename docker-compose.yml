@@ -162,6 +162,18 @@ services:
     networks: [platform, agentcloud-apps]
     restart: unless-stopped
 
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: agentcloud-cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --protocol http2 run
+    network_mode: host
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      backend: {condition: service_healthy}
+      traefik: {condition: service_started}
+
 networks:
   platform: {}
   # Deployed apps and Traefik only; platform services are never attached to it.
