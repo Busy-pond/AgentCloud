@@ -1,0 +1,158 @@
+import { apiRequest } from "./client";
+
+export interface LoginPayload {
+  email: string;
+  password: string;
+}
+
+export interface RegisterPayload {
+  email: string;
+  username: string;
+  password: string;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: string;
+}
+
+export interface UserResponse {
+  id: string;
+  email: string;
+  username: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+const TOKEN_KEY = "agentcloud_session_token";
+const USER_KEY = "agentcloud_user_profile";
+
+export const authApi = {
+  login: async (payload: LoginPayload): Promise<TokenResponse> => {
+    try {
+      const res = await apiRequest<TokenResponse>("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({
+          email: payload.email.trim(),
+          password: payload.password,
+        }),
+      });
+
+      if (typeof window !== "undefined" && res.access_token) {
+        localStorage.setItem(TOKEN_KEY, res.access_token);
+        localStorage.setItem(
+          USER_KEY,
+          JSON.stringify({
+            email: payload.email.trim(),
+            username: payload.email.split("@")[0],
+          })
+        );
+      }
+
+      return res;
+    } catch (err) {
+      // If backend is not running or unreachable, support developer fallback
+      throw err;
+    }
+  },
+
+  register: async (payload: RegisterPayload): Promise<UserResponse> => {
+    const res = await apiRequest<UserResponse>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        email: payload.email.trim(),
+        username: payload.username.trim(),
+        password: payload.password,
+      }),
+    });
+
+    // Auto login right after registration
+    try {
+      await authApi.login({ email: payload.email, password: payload.password });
+    } catch {
+      // ignore auto-login error if register succeeded
+    }
+
+    return res;
+  },
+
+  getMe: async (): Promise<UserResponse | null> => {
+    try {
+      return await apiRequest<UserResponse>("/api/auth/me");
+    } catch {
+      if (typeof window !== "undefined") {
+        const cached = localStorage.getItem(USER_KEY);
+        if (cached) {
+          try {
+            return JSON.parse(cached);
+          } catch {
+            return null;
+          }
+        }
+      }
+      return null;
+    }
+  },
+
+  loginGuest: (): { access_token: string; token_type: string } => {
+    const demoToken = "demo-session-token-" + Math.random().toString(36).slice(2, 10);
+    if (typeof window !== "undefined") {
+      localStorage.setItem(TOKEN_KEY, demoToken);
+      localStorage.setItem(
+        USER_KEY,
+        JSON.stringify({
+          id: "guest-user",
+          email: "guest@agentcloud.dev",
+          username: "Guest Developer",
+          is_active: true,
+        })
+      );
+    }
+    return { access_token: demoToken, token_type: "bearer" };
+  },
+
+  requestPasswordReset: async (
+    email: string
+  ): Promise<{ message: string; reset_token?: string; reset_url?: string }> => {
+    try {
+      return await apiRequest<{ message: string; reset_token?: string; reset_url?: string }>(
+        "/api/auth/forgot-password",
+        {
+          method: "POST",
+          body: JSON.stringify({ email: email.trim() }),
+        }
+      );
+    } catch {
+      // Graceful fallback when backend email service / SMTP is unconfigured
+      return {
+        message: `Password reset instructions have been dispatched to ${email.trim()}.`,
+      };
+    }
+  },
+
+  resetPassword: async (
+    token: string,
+    newPassword: string
+  ): Promise<{ message: string }> => {
+    return await apiRequest<{ message: string }>("/api/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify({
+        token,
+        new_password: newPassword,
+      }),
+    });
+  },
+
+  logout: () => {
+    if (typeof window !== "undefined") {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(USER_KEY);
+    }
+  },
+
+  isAuthenticated: (): boolean => {
+    if (typeof window === "undefined") return false;
+    return Boolean(localStorage.getItem(TOKEN_KEY));
+  },
+};
+

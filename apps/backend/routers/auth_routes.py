@@ -1,4 +1,6 @@
+from datetime import timedelta
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -7,10 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 try:
     from apps.backend.core.dependencies import get_current_user
-    from apps.backend.core.security import create_access_token, hash_password, verify_password
+    from apps.backend.core.security import create_access_token, decode_access_token, hash_password, verify_password
     from apps.backend.db.session import get_db
     from apps.backend.models.user import User
     from apps.backend.schemas.auth import (
+        ForgotPasswordRequest,
+        PasswordResetResponse,
+        ResetPasswordRequest,
         TokenResponse,
         UserLoginRequest,
         UserRegisterRequest,
@@ -19,10 +24,13 @@ try:
 except ModuleNotFoundError as err:
     if err.name and (err.name.startswith("apps") or err.name in ("core", "db", "models", "schemas")):
         from core.dependencies import get_current_user
-        from core.security import create_access_token, hash_password, verify_password
+        from core.security import create_access_token, decode_access_token, hash_password, verify_password
         from db.session import get_db
         from models.user import User
         from schemas.auth import (
+            ForgotPasswordRequest,
+            PasswordResetResponse,
+            ResetPasswordRequest,
             TokenResponse,
             UserLoginRequest,
             UserRegisterRequest,
@@ -156,3 +164,107 @@ async def get_me(
     - Returns safe user representation (no hashed_password exposed)
     """
     return current_user
+
+
+@router.post(
+    "/forgot-password",
+    response_model=PasswordResetResponse,
+    summary="Request a password recovery reset token",
+)
+async def forgot_password(
+    request: ForgotPasswordRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> PasswordResetResponse:
+    """
+    Initiate the password recovery process.
+    - Locates user by email
+    - If found, issues a secure signed password-reset token (valid for 30 minutes)
+    - Returns the reset URL & token (allowing direct password reset even without SMTP)
+    """
+    result = await db.execute(
+        select(User).where(User.email == request.email)
+    )
+    user = result.scalar_one_or_none()
+
+    if user is None:
+        # Avoid user enumeration while returning clean feedback
+        return PasswordResetResponse(
+            message=f"If an account is associated with {request.email}, password reset instructions have been generated.",
+        )
+
+    # Issue signed token with purpose='password_reset' valid for 30 minutes
+    reset_token = create_access_token(
+        subject=str(user.id),
+        expires_delta=timedelta(minutes=30),
+        extra_claims={"purpose": "password_reset", "email": str(user.email)},
+    )
+    reset_url = f"/reset-password?token={reset_token}"
+
+    return PasswordResetResponse(
+        message=f"Password reset instructions have been generated for {request.email}.",
+        reset_token=reset_token,
+        reset_url=reset_url,
+    )
+
+
+@router.post(
+    "/reset-password",
+    response_model=PasswordResetResponse,
+    summary="Reset password using verified token",
+)
+async def reset_password(
+    request: ResetPasswordRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> PasswordResetResponse:
+    """
+    Validate the reset token and apply the new password.
+    - Decodes and verifies token signature and expiration
+    - Checks that token purpose is 'password_reset'
+    - Hashes new password and updates user record
+    """
+    payload = decode_access_token(request.token)
+    if not payload:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password reset token is invalid or has expired",
+        )
+
+    if payload.get("purpose") != "password_reset":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Token is not authorized for password recovery",
+        )
+
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Malformed token subject",
+        )
+
+    try:
+        user_uuid = UUID(user_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid user ID format in token",
+        )
+
+    result = await db.execute(select(User).where(User.id == user_uuid))
+    user = result.scalar_one_or_none()
+
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User account not found",
+        )
+
+    # Update to new hashed password
+    user.hashed_password = hash_password(request.new_password)
+    await db.commit()
+    await db.refresh(user)
+
+    return PasswordResetResponse(
+        message="Password has been successfully reset. You may now log in with your new password.",
+    )
+

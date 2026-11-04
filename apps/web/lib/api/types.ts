@@ -1,0 +1,215 @@
+export type DeploymentState =
+  | "QUEUED"
+  | "CLONING"
+  | "SCANNING"
+  | "SCAN_COMPLETED"
+  | "SANDBOX_PROVISIONING"
+  | "TESTING"
+  | "REMEDIATION_REQUIRED"
+  | "REMEDIATING"
+  | "RE_TESTING"
+  | "AWAITING_APPROVAL"
+  | "AWAITING_SECRETS"
+  | "BUILDING"
+  | "PASSED"
+  | "BLOCKED"
+  | "DEPLOYING"
+  | "RUNNING"
+  | "FAILED"
+  | "ERROR"
+  | "CANCELLING"
+  | "CANCELLED";
+
+export type IssueSeverity = "error" | "warning" | "info";
+
+export interface ReadinessIssue {
+  id: string;
+  category?: string;
+  severity: IssueSeverity;
+  deployment_blocking: boolean;
+  component: string;
+  message: string;
+  remediable_by_agent: boolean;
+  target_path?: string | null;
+  line_number?: number | null;
+  actions?: string[];
+}
+
+export interface ComponentClassification {
+  name: string;
+  type: string;
+  framework?: string;
+  language?: string;
+  port?: number;
+  entry_point?: string;
+  dockerfile_present?: boolean;
+}
+
+export interface ScanReport {
+  repository_name: string;
+  commit_sha: string;
+  deployment_ready: boolean;
+  blocking_count: number;
+  warning_count: number;
+  issues: ReadinessIssue[];
+  raw_analysis?: {
+    components?: ComponentClassification[];
+    database?: {
+      detected: boolean;
+      type?: string;
+    };
+    environment?: {
+      required_variables?: string[];
+      missing_variables?: string[];
+    };
+  };
+  scanned_at?: string;
+}
+
+export interface RemediationChangeFile {
+  file_path: string;
+  change_type: "added" | "modified" | "deleted";
+  insertions: number;
+  deletions: number;
+  diff: string;
+}
+
+export interface RemediationChangesSummary {
+  files_added: number;
+  files_modified: number;
+  files_deleted: number;
+  total_insertions: number;
+  total_deletions: number;
+}
+
+export interface RemediationChangesResponse {
+  deployment_id: string;
+  state: DeploymentState;
+  summary: RemediationChangesSummary;
+  changes: RemediationChangeFile[];
+}
+
+export interface ToolCallRecord {
+  tool: string;
+  arguments: Record<string, unknown>;
+  output?: string;
+  timestamp?: string;
+}
+
+export interface RemediationJobResult {
+  status: "SUCCESS" | "PARTIAL" | "FAILED";
+  attempt: number;
+  files_changed: string[];
+  git_diff: string;
+  tool_calls: ToolCallRecord[];
+  issues_resolved: string[];
+  issues_skipped: string[];
+  error?: string | null;
+  user_actions?: Array<{
+    type: string;
+    instruction: string;
+    key?: string;
+  }>;
+}
+
+export interface RemediationJobStatus {
+  deployment_id: string;
+  status: string;
+  attempt: number;
+  issues_resolved: string[];
+  issues_skipped: string[];
+  files_changed: string[];
+  tool_calls_count: number;
+  error?: string | null;
+  result_available: boolean;
+}
+
+export interface TestResult {
+  passed: boolean;
+  exit_code: number;
+  stdout: string;
+  stderr: string;
+  duration_ms: number;
+  test_suite?: string | null;
+  error_summary?: string | null;
+  port?: number | null;
+}
+
+export interface DeploymentHandle {
+  deployment_id: string;
+  artifact_hash: string;
+  container_id?: string | null;
+  url?: string | null;
+  health_status: "HEALTHY" | "UNHEALTHY" | "UNKNOWN";
+  metadata?: Record<string, unknown>;
+}
+
+export interface DeploymentRecord {
+  id: string;
+  repository: {
+    id?: number;
+    full_name: string;
+    name?: string;
+    owner?: string;
+    default_branch?: string;
+  };
+  state: DeploymentState;
+  version: number;
+  slug?: string;
+  initial_commit_sha?: string | null;
+  approved_artifact_hash?: string | null;
+  scan_report?: ScanReport | null;
+  last_test_result?: TestResult | null;
+  deployment_handle?: DeploymentHandle | null;
+  remediation_history?: Array<{
+    attempt_number: number;
+    git_diff: string;
+    files_modified: string[];
+    timestamp: string;
+  }>;
+  sandbox_id?: string | null;
+  error?: string | null;
+  url?: string | null;
+  requires_manual_approval?: boolean;
+  approved_by?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  description: string;
+  status: "Deployed" | "Processing" | "Failed" | "Pending";
+  updated: string;
+  repo: string;
+  deployment_id?: string;
+  url?: string;
+  state?: DeploymentState;
+  issues_count?: number;
+  fixed_count?: number;
+}
+
+export interface RepositoryOption {
+  id: number;
+  full_name: string;
+  private: boolean;
+  default_branch: string;
+  description?: string;
+}
+
+export interface SSEDeploymentEvent {
+  event: "STATE_CHANGED" | "LOG" | "STAGE_UPDATE" | "COMPLETED" | "ERROR" | "PING";
+  data: {
+    deployment_id?: string;
+    state?: DeploymentState;
+    message?: string;
+    stage?: string;
+    level?: "INFO" | "WARN" | "ERROR";
+    timestamp?: string;
+    error?: string;
+    artifact_hash?: string;
+    [key: string]: unknown;
+  };
+}
+

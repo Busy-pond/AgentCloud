@@ -1,376 +1,343 @@
+
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import Sidebar from "@/components/layout/Sidebar";
-import {
-  projects as defaultProjects,
-  Project,
-} from "@/lib/projects";
-import {
-  getProjects,
-  initializeProjects,
-} from "@/lib/projectStorage";
+import Navbar from "@/components/layout/Navbar";
 
-export default function Home() {
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [showProjects, setShowProjects] = useState(false);
+const features = [
+  {
+    number: "01",
+    icon: "⌘",
+    title: "Repository Intelligence",
+    description: "Analyze your codebase and discover actionable insights.",
+  },
+  {
+    number: "02",
+    icon: "✳",
+    title: "AI-Powered Fixes",
+    description: "Review intelligent suggestions to improve your code.",
+  },
+  {
+    number: "03",
+    icon: "⬡",
+    title: "Sandbox Testing",
+    description: "Test applications in an isolated environment.",
+  },
+  {
+    number: "04",
+    icon: "↗",
+    title: "Deployment Insights",
+    description: "Track deployments, inspect logs, and monitor status.",
+  },
+];
 
-  useEffect(() => {
-    initializeProjects(defaultProjects);
-    setProjects(getProjects());
+const activities = [
+  { label: "Repository connected", time: "2m ago", color: "bg-emerald-400" },
+  { label: "Analysis completed", time: "4m ago", color: "bg-indigo-400" },
+  { label: "3 issues identified", time: "6m ago", color: "bg-rose-400" },
+  { label: "AI fixes generated", time: "8m ago", color: "bg-amber-300" },
+];
 
-    const projectSection =
-      document.getElementById("projects-section");
-
-    if (!projectSection) {
-      return;
-    }
-
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        setShowProjects(entry.isIntersecting);
-      },
-      {
-        threshold: 0.15,
-      }
-    );
-
-    observer.observe(projectSection);
-
-    return () => observer.disconnect();
-  }, []);
-
-  const processingCount = projects.filter(
-    (project) => project.status === "Processing"
-  ).length;
-
-  const deployedCount = projects.filter(
-    (project) => project.status === "Deployed"
-  ).length;
-
-  const failedCount = projects.filter(
-    (project) => project.status === "Failed"
-  ).length;
-
+export default function HomePage() {
   return (
-    <main className="min-h-screen bg-[#050816] text-white overflow-x-hidden pl-24">
+    <main className="relative min-h-screen overflow-hidden bg-[#090a0d] text-white">
+      {/* Background glow */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div className="absolute left-1/2 top-0 h-[400px] w-[600px] -translate-x-1/2 rounded-full bg-cyan-500/[0.06] blur-[100px]" />
+      </div>
 
-      <Sidebar />
-
-      {/* ================================================= */}
-      {/* HERO SECTION */}
-      {/* ================================================= */}
-
-      <section className="relative min-h-screen flex items-center justify-center px-6 lg:px-20">
-
-        {/* Background glow */}
-        <div className="absolute inset-0 pointer-events-none overflow-hidden">
-
-          <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[700px] bg-blue-600/10 rounded-full blur-[140px]" />
-
-          <div className="absolute right-0 top-0 w-[400px] h-[400px] bg-indigo-600/10 rounded-full blur-[120px]" />
-
-          <div className="absolute left-0 bottom-0 w-[350px] h-[350px] bg-cyan-500/5 rounded-full blur-[120px]" />
+      <div className="relative z-10">
+        {/* Shared Navbar */}
+        <div className="mx-auto max-w-[1440px] px-6 sm:px-10 lg:px-16">
+          <Navbar />
         </div>
 
-        {/* Hero content */}
-        <div className="relative z-10 max-w-6xl w-full text-center">
+        {/* Hero */}
+        <section className="mx-auto grid max-w-7xl items-center gap-14 px-6 pb-20 pt-20 sm:px-10 lg:grid-cols-2 lg:gap-12 lg:px-12 lg:pb-28 lg:pt-24">
+          <div>
+            <div className="mb-7 inline-flex items-center gap-3 rounded-full border border-white/10 bg-white/[0.035] px-4 py-2 font-mono text-[10px] uppercase tracking-[0.16em] text-gray-300 sm:text-xs">
+              <span className="h-1.5 w-1.5 rounded-sm bg-indigo-300" />
+              Build <span className="text-gray-600">/</span> Analyze{" "}
+              <span className="text-gray-600">/</span> Deploy
+            </div>
 
-          {/* Eyebrow */}
-          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-blue-500/20 bg-blue-500/5 text-blue-400 text-xs tracking-[0.2em] uppercase">
-            <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse" />
-            Deployment Platform
+            <h1 className="font-pixel max-w-2xl text-[20px] leading-[1.9] tracking-normal sm:text-[25px] lg:text-[27px]">
+              FROM CODEBASE
+              <br />
+              TO <span className="text-indigo-300">DEPLOYMENT.</span>
+              <br />
+              ALL IN ONE PLACE.
+            </h1>
+
+            <p className="mt-7 max-w-xl text-base leading-8 text-gray-400 sm:text-lg">
+              Connect your GitHub repository, analyze your code, explore
+              AI-powered fixes, and manage deployments from one workspace.
+            </p>
+
+            <div className="mt-9 flex flex-wrap gap-4">
+              <Link
+                href="/login"
+                className="group inline-flex items-center gap-4 rounded-xl bg-white px-6 py-4 text-sm font-semibold text-black transition hover:-translate-y-0.5 hover:bg-gray-200"
+              >
+                Start building
+                <span className="transition group-hover:translate-x-1">→</span>
+              </Link>
+
+              <a
+                href="#workflow"
+                className="inline-flex items-center gap-3 rounded-xl border border-white/15 bg-white/[0.025] px-6 py-4 text-sm text-gray-200 transition hover:bg-white/[0.06]"
+              >
+                <span className="text-indigo-300">▷</span>
+                Explore workflow
+              </a>
+            </div>
+
+            <div className="mt-9 flex flex-wrap gap-x-6 gap-y-3 text-xs text-gray-400 sm:text-sm">
+              <span><span className="mr-2 text-indigo-300">✓</span>Code analysis</span>
+              <span><span className="mr-2 text-indigo-300">✓</span>AI-assisted fixes</span>
+              <span><span className="mr-2 text-indigo-300">✓</span>Deployment monitoring</span>
+            </div>
           </div>
 
-          {/* Main heading */}
-          <h1 className="mt-8 text-6xl sm:text-7xl lg:text-[100px] font-bold tracking-[-0.06em] leading-[0.9]">
-            Deploy smarter.
-          </h1>
+          {/* Dashboard preview */}
+          <div className="relative mx-auto w-full max-w-2xl">
+            <div className="absolute -inset-8 -z-10 rounded-full bg-indigo-400/[0.06] blur-3xl" />
 
-          <h2 className="mt-3 text-6xl sm:text-7xl lg:text-[100px] font-bold tracking-[-0.06em] leading-[0.9] text-slate-600">
-            Ship faster.
-          </h2>
-
-          {/* Description */}
-          <p className="max-w-2xl mx-auto mt-10 text-lg lg:text-xl text-slate-400 leading-8">
-            Connect your repositories, monitor deployments,
-            and manage your applications from one beautifully
-            simple workspace.
-          </p>
-
-          {/* CTA Buttons */}
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-4 mt-10">
-
-            <Link
-              href="/projects/new"
-              className="group relative px-8 py-4 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white font-semibold text-base shadow-2xl shadow-blue-600/25 transition-all duration-300 hover:-translate-y-1"
-            >
-              <span className="flex items-center gap-3">
-                Create Project
-
-                <span className="group-hover:translate-x-1 transition-transform">
-                  →
+            <div className="overflow-hidden rounded-2xl border border-white/[0.12] bg-[#0d0f14]/90 shadow-2xl backdrop-blur-2xl">
+              <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
+                <div className="flex gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full bg-rose-400/80" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-amber-300/80" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-emerald-300/80" />
+                </div>
+                <span className="font-mono text-[10px] tracking-wider text-gray-500">
+                  AGENTCLOUD / WORKSPACE
                 </span>
-              </span>
-            </Link>
-
-            <a
-              href="#projects-section"
-              className="px-8 py-4 rounded-2xl border border-slate-700/80 bg-slate-900/40 hover:bg-slate-800/70 text-slate-300 hover:text-white font-medium transition-all duration-300"
-            >
-              Explore Projects
-            </a>
-
-          </div>
-
-          {/* Scroll indicator */}
-          <a
-            href="#projects-section"
-            className="absolute left-1/2 -translate-x-1/2 mt-20 flex flex-col items-center gap-3 text-slate-600 hover:text-slate-400 transition"
-          >
-            <span className="text-[10px] uppercase tracking-[0.3em]">
-              Scroll
-            </span>
-
-            <span className="w-px h-12 bg-gradient-to-b from-slate-600 to-transparent" />
-          </a>
-
-        </div>
-      </section>
-
-
-      {/* ================================================= */}
-      {/* PROJECT SECTION */}
-      {/* ================================================= */}
-
-      <section
-        id="projects-section"
-        className={`relative min-h-screen px-6 lg:px-24 py-28 transition-all duration-1000 ${
-          showProjects
-            ? "opacity-100 translate-y-0"
-            : "opacity-0 translate-y-20"
-        }`}
-      >
-
-        {/* Background */}
-        <div className="absolute inset-0 pointer-events-none">
-
-          <div className="absolute left-1/2 top-1/3 -translate-x-1/2 w-[600px] h-[400px] bg-indigo-600/5 rounded-full blur-[130px]" />
-
-        </div>
-
-        <div className="relative max-w-6xl mx-auto">
-
-          {/* Section heading */}
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-14">
-
-            <div>
-              <p className="text-xs uppercase tracking-[0.25em] text-blue-400 font-semibold">
-                Workspace
-              </p>
-
-              <h2 className="mt-4 text-4xl lg:text-6xl font-bold tracking-tight">
-                Your projects.
-              </h2>
-
-              <p className="mt-4 text-slate-500 max-w-xl">
-                Everything you're building, deploying, and
-                monitoring in one place.
-              </p>
-            </div>
-
-            <Link
-              href="/projects"
-              className="self-start md:self-auto px-5 py-3 rounded-xl border border-slate-700 bg-slate-900/50 hover:bg-slate-800 text-sm transition"
-            >
-              View all →
-            </Link>
-
-          </div>
-
-
-          {/* Stats */}
-          <div className="grid grid-cols-3 gap-3 mb-8">
-
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/40 p-5">
-              <p className="text-xs text-slate-500">
-                Projects
-              </p>
-
-              <p className="text-3xl font-bold mt-2">
-                {projects.length}
-              </p>
-            </div>
-
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/40 p-5">
-              <p className="text-xs text-slate-500">
-                Processing
-              </p>
-
-              <p className="text-3xl font-bold mt-2 text-amber-400">
-                {processingCount}
-              </p>
-            </div>
-
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/40 p-5">
-              <p className="text-xs text-slate-500">
-                Deployed
-              </p>
-
-              <p className="text-3xl font-bold mt-2 text-emerald-400">
-                {deployedCount}
-              </p>
-            </div>
-
-          </div>
-
-
-          {/* Projects */}
-          <div className="space-y-3">
-
-            {projects.length === 0 ? (
-
-              <div className="rounded-3xl border border-slate-800 bg-slate-900/40 p-16 text-center">
-
-                <p className="text-slate-500">
-                  No projects yet.
-                </p>
-
-                <Link
-                  href="/projects/new"
-                  className="inline-block mt-6 px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 transition"
-                >
-                  Create your first project
-                </Link>
-
+                <span className="h-2 w-2 rounded-full bg-emerald-300" />
               </div>
 
-            ) : (
+              <div className="grid grid-cols-[110px_minmax(0,1fr)] sm:grid-cols-[145px_minmax(0,1fr)]">
+                <aside className="border-r border-white/[0.07] p-3 sm:p-4">
+                  <div className="mb-6 flex items-center gap-2 px-1">
+                    <span className="text-lg text-indigo-300">◈</span>
+                    <span className="text-xs font-semibold">Workspace</span>
+                  </div>
 
-              projects
-                .slice()
-                .reverse()
-                .map((project, index) => (
-
-                  <Link
-                    key={project.id}
-                    href={`/projects/${project.id}`}
-                    className="group block"
-                  >
-
-                    <div
-                      className="relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/50 backdrop-blur-xl p-6 lg:p-7 hover:border-slate-700 hover:bg-slate-900/80 transition-all duration-500"
-                      style={{
-                        transitionDelay: `${index * 60}ms`,
-                      }}
-                    >
-
-                      <div className="flex items-center justify-between gap-6">
-
-                        {/* Left */}
-                        <div className="flex items-center gap-5 min-w-0">
-
-                          <div
-                            className={`w-12 h-12 shrink-0 rounded-xl flex items-center justify-center ${
-                              project.status === "Deployed"
-                                ? "bg-emerald-500/10 text-emerald-400"
-                                : project.status === "Processing"
-                                ? "bg-amber-500/10 text-amber-400"
-                                : "bg-red-500/10 text-red-400"
-                            }`}
-                          >
-                            {project.status === "Deployed"
-                              ? "✓"
-                              : project.status === "Processing"
-                              ? "◌"
-                              : "!"}
-                          </div>
-
-                          <div className="min-w-0">
-
-                            <h3 className="text-lg font-semibold group-hover:text-blue-400 transition">
-                              {project.name}
-                            </h3>
-
-                            <p className="text-sm text-slate-500 mt-1 truncate">
-                              {project.description}
-                            </p>
-
-                          </div>
-
-                        </div>
-
-
-                        {/* Right */}
-                        <div className="flex items-center gap-5">
-
-                          <span
-                            className={`hidden sm:block px-3 py-1.5 rounded-full text-xs font-medium ${
-                              project.status === "Deployed"
-                                ? "bg-emerald-500/10 text-emerald-400"
-                                : project.status === "Processing"
-                                ? "bg-amber-500/10 text-amber-400"
-                                : "bg-red-500/10 text-red-400"
-                            }`}
-                          >
-                            {project.status}
-                          </span>
-
-                          <span className="text-xl text-slate-600 group-hover:text-white group-hover:translate-x-1 transition-all">
-                            →
-                          </span>
-
-                        </div>
-
+                  <div className="space-y-2">
+                    {[
+                      ["▦", "Overview", true],
+                      ["⌘", "Repositories", false],
+                      ["⌕", "Analysis", false],
+                      ["✳", "AI Fixes", false],
+                      ["↗", "Deployments", false],
+                      ["⚙", "Settings", false],
+                    ].map(([icon, label, active]) => (
+                      <div
+                        key={String(label)}
+                        className={`flex items-center gap-2 rounded-lg px-2 py-2 text-[9px] sm:text-[11px] ${
+                          active
+                            ? "border border-white/[0.07] bg-white/[0.07] text-white"
+                            : "text-gray-500"
+                        }`}
+                      >
+                        <span>{String(icon)}</span>
+                        <span>{String(label)}</span>
                       </div>
+                    ))}
+                  </div>
+                </aside>
 
+                <div className="min-w-0 p-3 sm:p-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-semibold sm:text-base">Workspace</h2>
+                      <p className="mt-1 text-[10px] text-gray-500">demo-project</p>
+                    </div>
+                    <span className="rounded-full border border-emerald-300/15 bg-emerald-300/[0.07] px-2 py-1 text-[9px] text-emerald-300">
+                      ● Connected
+                    </span>
+                  </div>
+
+                  <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {[
+                      ["Issues", "12", "text-rose-300"],
+                      ["Fixed", "8", "text-emerald-300"],
+                      ["Deployments", "3", "text-indigo-300"],
+                      ["Status", "Ready", "text-emerald-300"],
+                    ].map(([label, value, color]) => (
+                      <div
+                        key={label}
+                        className="min-w-0 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3"
+                      >
+                        <p className="truncate text-[10px] text-gray-500">{label}</p>
+                        <p className={`mt-2 truncate text-lg font-semibold ${color}`}>
+                          {value}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-3 sm:p-4">
+                      <h3 className="text-xs font-semibold">Analysis progress</h3>
+                      <div className="mt-4 space-y-4">
+                        {[
+                          ["Repository connected", "✓", "text-emerald-300"],
+                          ["Analyzing codebase", "✓", "text-emerald-300"],
+                          ["Generating insights", "✓", "text-indigo-300"],
+                          ["AI remediation", "•", "text-indigo-300"],
+                          ["Ready for review", "○", "text-gray-500"],
+                        ].map(([label, icon, color]) => (
+                          <div key={label} className="flex items-center gap-2">
+                            <span className={color}>{icon}</span>
+                            <span className="min-w-0 truncate text-[10px] text-gray-400">
+                              {label}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
 
-                  </Link>
+                    <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-3 sm:p-4">
+                      <h3 className="text-xs font-semibold">Recent activity</h3>
+                      <div className="mt-4 space-y-4">
+                        {activities.map((item) => (
+                          <div key={item.label} className="flex gap-2">
+                            <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${item.color}`} />
+                            <div className="min-w-0">
+                              <p className="truncate text-[10px] text-gray-300">{item.label}</p>
+                              <p className="mt-1 text-[9px] text-gray-600">{item.time}</p>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
 
-                ))
+                  <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-indigo-300/10 bg-indigo-300/[0.035] px-3 py-3">
+                    <span className="text-[10px] text-gray-300">✳ AI analysis overview</span>
+                    <span className="text-[9px] text-gray-500">Demo preview</span>
+                  </div>
+                </div>
+              </div>
+            </div>
 
-            )}
+            <p className="mt-3 text-center text-[10px] text-gray-600">
+              Illustrative interface · Demo data
+            </p>
+          </div>
+        </section>
 
+        {/* Features */}
+        <section id="features" className="mx-auto max-w-7xl scroll-mt-16 px-6 py-20 sm:px-10 lg:px-12 lg:py-24">
+          <div className="mb-12 text-center">
+            <p className="mb-5 font-mono text-xs uppercase tracking-[0.2em] text-indigo-300">
+              / Features
+            </p>
+            <h2 className="font-pixel text-[17px] leading-[2] tracking-normal sm:text-[21px]">
+              BUILT FOR DEVELOPERS.
+            </h2>
+            <p className="mt-4 text-sm leading-7 text-gray-400 sm:text-base">
+              Everything you need to analyze, improve, and ship your code.
+            </p>
           </div>
 
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {features.map((feature) => (
+              <article
+                key={feature.number}
+                className="group rounded-2xl border border-white/[0.09] bg-[#0c1019]/65 p-6 backdrop-blur-md transition duration-300 hover:-translate-y-1 hover:border-indigo-200/25 hover:bg-[#101522]/80"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-indigo-200/20 bg-indigo-200/[0.05] text-xl text-indigo-200">
+                    {feature.icon}
+                  </div>
+                  <span className="font-mono text-[10px] text-gray-600">
+                    {feature.number}
+                  </span>
+                </div>
+                <h3 className="mt-6 text-base font-semibold">{feature.title}</h3>
+                <p className="mt-3 min-h-[66px] text-sm leading-6 text-gray-400">
+                  {feature.description}
+                </p>
+                <div className="mt-5 text-right text-lg text-gray-500 transition group-hover:translate-x-1 group-hover:text-indigo-200">
+                  →
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
 
-          {/* Failed projects notice */}
-          {failedCount > 0 && (
-            <div className="mt-6 rounded-2xl border border-red-500/10 bg-red-500/5 px-5 py-4">
-              <p className="text-sm text-red-400">
-                {failedCount} project
-                {failedCount > 1 ? "s" : ""} require
-                attention.
-              </p>
+        {/* Workflow */}
+        <section id="workflow" className="scroll-mt-16 border-y border-white/[0.07] bg-[#0b0e16]/60">
+          <div className="mx-auto max-w-7xl px-6 py-20 sm:px-10 lg:px-12 lg:py-24">
+            <p className="font-mono text-xs uppercase tracking-[0.2em] text-indigo-300">
+              / Workflow
+            </p>
+            <h2 className="font-pixel mt-5 text-[17px] leading-[2] tracking-normal sm:text-[21px]">
+              CODE TO DEPLOYMENT.
+            </h2>
+            <p className="mt-5 max-w-2xl text-sm leading-7 text-gray-400 sm:text-base">
+              A connected workflow for understanding your code, finding
+              problems, applying improvements, and preparing deployments.
+            </p>
+
+            <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {[
+                ["01", "Connect", "Choose your GitHub repository."],
+                ["02", "Analyze", "Inspect code and identify issues."],
+                ["03", "Improve", "Review AI-generated suggestions."],
+                ["04", "Deploy", "Monitor deployment status and logs."],
+              ].map(([number, title, description]) => (
+                <div key={number} className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-5">
+                  <span className="font-mono text-xs text-indigo-300">/ {number}</span>
+                  <h3 className="mt-5 font-semibold">{title}</h3>
+                  <p className="mt-2 text-sm leading-6 text-gray-400">{description}</p>
+                </div>
+              ))}
             </div>
-          )}
+          </div>
+        </section>
 
-        </div>
-      </section>
+        {/* Call to action */}
+        <section className="mx-auto max-w-7xl px-6 py-20 sm:px-10 lg:px-12 lg:py-24">
+          <div className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#0c111d]/80 px-6 py-14 text-center sm:px-12 sm:py-20">
+            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_100%,rgba(129,140,248,0.10),transparent_65%)]" />
+            <div className="relative">
+              <p className="font-mono text-xs uppercase tracking-[0.2em] text-indigo-300">
+                Your next deployment starts here
+              </p>
+              <h2 className="font-pixel mx-auto mt-6 max-w-3xl text-[17px] leading-[2] tracking-normal sm:text-[21px]">
+                BUILD SMARTER. SHIP FASTER.
+              </h2>
+              <p className="mx-auto mt-5 max-w-xl text-sm leading-7 text-gray-400 sm:text-base">
+                Explore a unified workspace for repository analysis, AI-assisted
+                fixes, and deployment insights.
+              </p>
+              <Link
+                href="/login"
+                className="mt-8 inline-flex items-center gap-3 rounded-xl bg-white px-6 py-4 text-sm font-semibold text-black transition hover:bg-gray-200"
+              >
+                Get started <span>→</span>
+              </Link>
+            </div>
+          </div>
+        </section>
 
-
-      {/* ================================================= */}
-      {/* FOOTER */}
-      {/* ================================================= */}
-
-      <footer className="border-t border-slate-900 py-10 px-6 lg:px-24">
-
-        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
-
-          <p className="text-xs text-slate-600">
-            © 2026 AgentCloud
-          </p>
-
-          <p className="text-xs text-slate-700">
-            Deployment infrastructure, simplified.
-          </p>
-
-        </div>
-
-      </footer>
-
+        {/* Footer */}
+        <footer className="border-t border-white/[0.07]">
+          <div className="mx-auto flex max-w-7xl flex-col gap-4 px-6 py-7 text-xs text-gray-500 sm:flex-row sm:items-center sm:justify-between sm:px-10 lg:px-12">
+            <Link href="/" className="text-sm font-semibold text-gray-300">
+              Agent<span className="text-indigo-300">Cloud</span>
+            </Link>
+            <p>Intelligence for your development workflow.</p>
+            <div className="flex gap-5">
+              <Link href="/about" className="transition hover:text-white">About</Link>
+              <Link href="/login" className="transition hover:text-white">Log in</Link>
+            </div>
+          </div>
+        </footer>
+      </div>
     </main>
   );
 }

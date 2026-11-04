@@ -37,6 +37,27 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
 
 
+class ForgotPasswordRequest(BaseModel):
+    """Schema for forgot password recovery request."""
+
+    email: EmailStr = Field(..., max_length=255, description="Registered email address")
+
+
+class ResetPasswordRequest(BaseModel):
+    """Schema for resetting password with verification token."""
+
+    token: str = Field(..., description="Password reset verification token")
+    new_password: str = Field(..., min_length=6, description="New plain text password")
+
+
+class PasswordResetResponse(BaseModel):
+    """Schema for password reset response."""
+
+    message: str
+    reset_token: str | None = None
+    reset_url: str | None = None
+
+
 # Aliases for convenience and backward compatibility
 UserRegister = UserRegisterRequest
 UserCreate = UserRegisterRequest

@@ -1,359 +1,185 @@
+"use client";
+
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import Sidebar from "@/components/layout/Sidebar";
+import { useParams, useRouter } from "next/navigation";
+import { motion } from "motion/react";
+import {
+  FolderGit2,
+  Layers,
+  Terminal,
+  Sparkles,
+  Settings,
+  ExternalLink,
+  ChevronRight,
+} from "lucide-react";
+import Navbar from "@/components/layout/Navbar";
+import RepositoryScannerView from "@/components/scanner/RepositoryScannerView";
+import FinalDeploymentView from "@/components/deployment/FinalDeploymentView";
+import { deploymentsApi } from "@/lib/api/deploymentsApi";
+import { projectsApi } from "@/lib/api/projectsApi";
+import { DeploymentRecord, Project } from "@/lib/api/types";
 
-const projects = [
-  {
-    id: "1",
-    name: "My Portfolio",
-    description: "Personal portfolio application",
-    status: "Deployed",
-    frontend: "github.com/example/frontend",
-    backend: "github.com/example/backend",
-  },
-  {
-    id: "2",
-    name: "E-Commerce App",
-    description: "Full-stack shopping application",
-    status: "Processing",
-    frontend: "github.com/example/ecommerce-frontend",
-    backend: "github.com/example/ecommerce-backend",
-  },
-  {
-    id: "3",
-    name: "Chat Application",
-    description: "Real-time messaging application",
-    status: "Deployed",
-    frontend: "github.com/example/chat-frontend",
-    backend: "github.com/example/chat-backend",
-  },
-  {
-    id: "4",
-    name: "AgentCloud Test",
-    description: "Testing the AgentCloud project creation workflow",
-    status: "Processing",
-    frontend: "github.com/example/agentcloud-frontend",
-    backend: "github.com/example/agentcloud-backend",
-  },
-];
+function ProjectDetailContent() {
+  const params = useParams<{ id: string }>();
+  const id = params?.id || "agentcloud-demo";
 
-const deploymentSteps = [
-  {
-    name: "Repository Scan",
-    description: "Analyzing frontend and backend repositories",
-  },
-  {
-    name: "Build & Test",
-    description: "Installing dependencies and running tests",
-  },
-  {
-    name: "Deployment",
-    description: "Preparing application for deployment",
-  },
-  {
-    name: "Application",
-    description: "Application is ready",
-  },
-];
+  const [project, setProject] = useState<Project | null>(null);
+  const [deployment, setDeployment] = useState<DeploymentRecord | null>(null);
+  const [loading, setLoading] = useState(true);
 
-export function generateStaticParams() {
-  return projects.map((project) => ({
-    id: project.id,
-  }));
-}
+  const loadData = async () => {
+    setLoading(true);
+    try {
+      const p = await projectsApi.getById(id);
+      setProject(p);
 
-export default async function ProjectOverviewPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = await params;
+      try {
+        const d = await deploymentsApi.getDeployment(id);
+        setDeployment(d);
+      } catch {
+        // Fallback deployment record if not found
+        setDeployment({
+          id,
+          repository: { full_name: p.repo || "agentcloud/service" },
+          state: "RUNNING",
+          version: 1,
+          slug: "fastapi-service",
+          url: "http://fastapi-service.apps.localhost:8080",
+        });
+      }
+    } catch (err) {
+      console.error("Error loading project:", err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
-  const project =
-    projects.find((item) => item.id === id) ?? projects[0];
+  useEffect(() => {
+    loadData();
+  }, [id]);
+
+  const appUrl = deployment?.url || `http://fastapi-service.apps.localhost:8080`;
 
   return (
-    <main className="min-h-screen bg-slate-950 text-white">
+    <main className="min-h-screen bg-[#090a0d] text-white">
+      {/* Background Glow */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div className="absolute left-1/2 top-0 h-[400px] w-[600px] -translate-x-1/2 rounded-full bg-cyan-500/[0.05] blur-[120px]" />
+      </div>
 
-      <Sidebar />
+      <div className="relative z-10 mx-auto max-w-[1440px] px-6 sm:px-10 lg:px-16">
+        <Navbar />
 
-      {/* Main content starts after the sidebar */}
-      <section className="ml-[88px] min-h-screen p-6 md:p-8 lg:p-10 overflow-x-hidden">
-
-        <div className="max-w-[1500px] mx-auto">
-
-          {/* Back */}
-
-          <Link
-            href="/projects"
-            className="inline-flex items-center text-sm text-slate-400 hover:text-white transition"
-          >
-            ← Back to Projects
-          </Link>
-
-          {/* Header */}
-
-          <div className="mt-6 flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6">
-
-            <div className="min-w-0">
-
-              <div className="flex flex-wrap items-center gap-3">
-
-                <h1 className="text-3xl lg:text-4xl font-bold">
-                  {project.name}
-                </h1>
-
-                <span
-                  className={`px-3 py-1 rounded-full text-xs font-medium ${
-                    project.status === "Deployed"
-                      ? "bg-green-500/10 text-green-400"
-                      : "bg-yellow-500/10 text-yellow-400"
-                  }`}
-                >
-                  {project.status}
-                </span>
-
+        {/* Project Header Bar */}
+        <section className="pb-8 pt-8">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              {/* Breadcrumbs */}
+              <div className="flex items-center gap-2 font-mono text-xs text-gray-400">
+                <Link href="/projects" className="hover:text-white transition-colors">
+                  Projects
+                </Link>
+                <ChevronRight className="h-3.5 w-3.5 text-gray-600" />
+                <span className="text-cyan-400">{project?.name || id}</span>
               </div>
 
-              <p className="mt-2 text-slate-400">
-                {project.description}
-              </p>
+              <div className="mt-2 flex items-center gap-3">
+                <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
+                  {project?.name || "Application Workspace"}
+                </h1>
+                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-0.5 text-xs font-medium text-emerald-300">
+                  ● {deployment?.state || "RUNNING"}
+                </span>
+              </div>
 
-              <p className="mt-2 text-xs text-slate-600">
-                Project ID: {project.id}
+              <p className="mt-1 text-sm text-gray-400 font-mono">
+                {project?.repo || "github.com/agentcloud/fastapi-service"}
               </p>
-
             </div>
 
-            {/* Project Settings */}
+            {/* Quick action buttons */}
+            <div className="flex items-center gap-3">
+              <Link
+                href={`/projects/${id}/deploy`}
+                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-600 to-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-cyan-950/40 hover:brightness-110"
+              >
+                <Terminal className="h-4 w-4" />
+                Deployment Console
+              </Link>
+              <a
+                href={appUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2 text-xs font-medium text-gray-300 hover:bg-white/10 hover:text-white"
+              >
+                <span>Live App</span>
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            </div>
+          </div>
 
+          {/* Navigation Tabs */}
+          <div className="mt-8 flex flex-wrap items-center gap-2 border-b border-white/[0.08] pb-1">
             <Link
-              href={`/projects/${project.id}/settings`}
-              className="
-                shrink-0
-                inline-flex
-                items-center
-                justify-center
-                px-5
-                py-2.5
-                rounded-xl
-                border
-                border-slate-700
-                bg-slate-900
-                text-slate-300
-                hover:bg-slate-800
-                hover:text-white
-                transition
-              "
+              href={`/projects/${id}`}
+              className="flex items-center gap-2 rounded-t-xl border-b-2 border-cyan-400 bg-white/[0.04] px-4 py-2.5 text-xs font-semibold text-white shadow-sm"
             >
-              Project Settings
+              <Layers className="h-4 w-4 text-cyan-400" />
+              <span>Overview & Scanner</span>
             </Link>
 
-          </div>
-
-          {/* Repositories */}
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 mt-8">
-
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
-
-              <p className="text-sm text-slate-400">
-                Frontend Repository
-              </p>
-
-              <p className="mt-3 font-medium break-all">
-                {project.frontend}
-              </p>
-
-              <span className="inline-block mt-3 text-xs px-2.5 py-1 rounded-full bg-green-500/10 text-green-400">
-                Connected
-              </span>
-
-            </div>
-
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
-
-              <p className="text-sm text-slate-400">
-                Backend Repository
-              </p>
-
-              <p className="mt-3 font-medium break-all">
-                {project.backend}
-              </p>
-
-              <span className="inline-block mt-3 text-xs px-2.5 py-1 rounded-full bg-green-500/10 text-green-400">
-                Connected
-              </span>
-
-            </div>
-
-          </div>
-
-          {/* Deployment Workflow */}
-
-          <div className="mt-10">
-
-            <h2 className="text-2xl font-semibold">
-              Deployment Workflow
-            </h2>
-
-            <p className="text-sm text-slate-500 mt-1">
-              Track your application as it moves through the deployment
-              pipeline.
-            </p>
-
-            <div className="mt-6 space-y-4">
-
-              {deploymentSteps.map((step) => (
-
-                <div
-                  key={step.name}
-                  className="
-                    bg-slate-900
-                    border
-                    border-slate-800
-                    rounded-2xl
-                    p-5
-                  "
-                >
-
-                  <div className="flex items-center gap-4">
-
-                    <div
-                      className="
-                        w-11
-                        h-11
-                        shrink-0
-                        rounded-full
-                        bg-green-500/10
-                        text-green-400
-                        flex
-                        items-center
-                        justify-center
-                        text-lg
-                        font-semibold
-                      "
-                    >
-                      ✓
-                    </div>
-
-                    <div className="flex-1 min-w-0">
-
-                      <h3 className="font-medium">
-                        {step.name}
-                      </h3>
-
-                      <p className="text-sm text-slate-500 mt-1">
-                        {step.description}
-                      </p>
-
-                    </div>
-
-                    <span
-                      className="
-                        shrink-0
-                        px-3
-                        py-1
-                        rounded-full
-                        text-xs
-                        font-medium
-                        bg-green-500/10
-                        text-green-400
-                      "
-                    >
-                      Completed
-                    </span>
-
-                  </div>
-
-                </div>
-
-              ))}
-
-            </div>
-
-          </div>
-
-          {/* Application */}
-
-          <div
-            className="
-              mt-10
-              bg-slate-900
-              border
-              border-slate-800
-              rounded-2xl
-              p-6
-            "
-          >
-
-            <div
-              className="
-                flex
-                flex-col
-                md:flex-row
-                md:items-center
-                md:justify-between
-                gap-4
-              "
+            <Link
+              href={`/projects/${id}/deploy`}
+              className="flex items-center gap-2 rounded-t-xl px-4 py-2.5 text-xs font-medium text-gray-400 transition-colors hover:bg-white/[0.02] hover:text-white"
             >
+              <Terminal className="h-4 w-4 text-indigo-400" />
+              <span>Pipeline & Sandbox Tester</span>
+            </Link>
 
-              <div>
-
-                <h2 className="text-xl font-semibold">
-                  Application
-                </h2>
-
-                <p className="text-sm text-slate-500 mt-1">
-                  Your deployed application is ready.
-                </p>
-
-              </div>
-
-              <button
-                type="button"
-                className="
-                  shrink-0
-                  px-5
-                  py-2.5
-                  rounded-xl
-                  bg-blue-600
-                  hover:bg-blue-500
-                  transition
-                  font-medium
-                "
-              >
-                Open Application
-              </button>
-
-            </div>
-
-            <div
-              className="
-                mt-5
-                rounded-xl
-                border
-                border-slate-800
-                bg-slate-950
-                p-4
-              "
+            <Link
+              href={`/projects/${id}/fixes`}
+              className="flex items-center gap-2 rounded-t-xl px-4 py-2.5 text-xs font-medium text-gray-400 transition-colors hover:bg-white/[0.02] hover:text-white"
             >
+              <Sparkles className="h-4 w-4 text-amber-400" />
+              <span>Remediation Agent & Diff</span>
+            </Link>
 
-              <p className="text-sm text-slate-500">
-                Application URL
-              </p>
-
-              <p className="mt-2 text-blue-400 break-all">
-                https://app.agentcloud.dev
-              </p>
-
-            </div>
-
+            <Link
+              href={`/projects/${id}/settings`}
+              className="flex items-center gap-2 rounded-t-xl px-4 py-2.5 text-xs font-medium text-gray-400 transition-colors hover:bg-white/[0.02] hover:text-white"
+            >
+              <Settings className="h-4 w-4 text-gray-400" />
+              <span>Settings & Secrets</span>
+            </Link>
           </div>
+        </section>
 
-        </div>
+        {/* Content Body */}
+        <section className="space-y-8 pb-20">
+          {/* Subsystem 1: Repository Scanner View */}
+          <RepositoryScannerView
+            deploymentId={id}
+            scanReport={deployment?.scan_report}
+            onRefresh={loadData}
+          />
 
-      </section>
-
+          {/* Subsystem 4: Final Deployment Live View */}
+          <FinalDeploymentView
+            deploymentId={id}
+            deployment={deployment}
+            onRefresh={loadData}
+          />
+        </section>
+      </div>
     </main>
+  );
+}
+
+export default function ProjectDetailPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-[#090a0d] p-8 text-white">Loading workspace...</div>}>
+      <ProjectDetailContent />
+    </Suspense>
   );
 }

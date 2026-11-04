@@ -133,7 +133,9 @@ class DockerSandboxProvider(SandboxProvider):
             self._container = self.client.containers.create(
                 image=config.base_image,
                 name=container_name,
-                command=["sh", "-c", "trap 'exit 0' TERM INT; sleep infinity & wait"],
+                # Loop so PID 1 survives the `kill -9 -1` issued on exec timeouts
+                # (that kills the sleep child; a bare `wait` would then exit).
+                command=["sh", "-c", "trap 'exit 0' TERM INT; while :; do sleep infinity & wait; done"],
                 working_dir="/workspace",
                 volumes=volumes,
                 network=network_name,

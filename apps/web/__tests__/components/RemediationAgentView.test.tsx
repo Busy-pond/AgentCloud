@@ -1,0 +1,197 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import RemediationAgentView from "../../components/remediation/RemediationAgentView";
+import { deploymentsApi } from "../../lib/api/deploymentsApi";
+import { RemediationChangesResponse, RemediationJobResult } from "../../lib/api/types";
+
+vi.mock("../../lib/api/deploymentsApi", () => ({
+  deploymentsApi: {
+    approve: vi.fn(),
+    reject: vi.fn(),
+    rerunRemediation: vi.fn(),
+    openPr: vi.fn(),
+  },
+}));
+
+describe("RemediationAgentView Component", () => {
+  const mockChanges: RemediationChangesResponse = {
+    deployment_id: "dep-test",
+    state: "AWAITING_APPROVAL",
+    summary: {
+      files_added: 1,
+      files_modified: 1,
+      files_deleted: 0,
+      total_insertions: 15,
+      total_deletions: 2,
+    },
+    changes: [
+      {
+        file_path: "Dockerfile",
+        change_type: "added",
+        insertions: 13,
+        deletions: 0,
+        diff: "+FROM python:3.12-slim\n+WORKDIR /app\n+COPY . .",
+      },
+      {
+        file_path: "main.py",
+        change_type: "modified",
+        insertions: 2,
+        deletions: 2,
+        diff: "-uvicorn.run(app, host='127.0.0.1')\n+uvicorn.run(app, host='0.0.0.0')",
+      },
+    ],
+  };
+
+  const mockResult: RemediationJobResult = {
+    status: "SUCCESS",
+    attempt: 1,
+    files_changed: ["Dockerfile", "main.py"],
+    git_diff: "+FROM python:3.12-slim",
+    tool_calls: [
+      {
+        tool: "read_file",
+        arguments: { path: "main.py" },
+        output: "Found host loopback bind",
+        timestamp: "10:14:00",
+      },
+      {
+        tool: "write_file",
+        arguments: { path: "Dockerfile" },
+        output: "Created production container spec",
+        timestamp: "10:14:05",
+      },
+    ],
+    issues_resolved: ["DOCKERFILE_MISSING"],
+    issues_skipped: [],
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("renders agent header, attempt counter, and insertions/deletions stats", () => {
+    render(
+      <RemediationAgentView
+        deploymentId="dep-test"
+        pipelineState="AWAITING_APPROVAL"
+        remediationChanges={mockChanges}
+        remediationResult={mockResult}
+      />
+    );
+
+    expect(screen.getByText("Remediation Agent")).toBeInTheDocument();
+    expect(screen.getByText("Attempt 1 of 3")).toBeInTheDocument();
+    expect(screen.getByText(/15 insertions, 2 deletions/)).toBeInTheDocument();
+  });
+
+  it("renders tool audit timeline items", () => {
+    render(
+      <RemediationAgentView
+        deploymentId="dep-test"
+        remediationChanges={mockChanges}
+        remediationResult={mockResult}
+      />
+    );
+
+    expect(screen.getByText("Agent Audit Stream")).toBeInTheDocument();
+    expect(screen.getByText("read_file")).toBeInTheDocument();
+    expect(screen.getByText("write_file")).toBeInTheDocument();
+    expect(screen.getByText("Found host loopback bind")).toBeInTheDocument();
+  });
+
+  it("allows switching between file diff tabs", () => {
+    render(
+      <RemediationAgentView
+        deploymentId="dep-test"
+        remediationChanges={mockChanges}
+        remediationResult={mockResult}
+      />
+    );
+
+    expect(screen.getByText("+FROM python:3.12-slim")).toBeInTheDocument();
+
+    const mainPyTab = screen.getByRole("button", { name: /main\.py/i });
+    fireEvent.click(mainPyTab);
+
+    expect(screen.getByText("-uvicorn.run(app, host='127.0.0.1')")).toBeInTheDocument();
+    expect(screen.getByText("+uvicorn.run(app, host='0.0.0.0')")).toBeInTheDocument();
+  });
+
+  it("handles approve button click and optimistically transitions", async () => {
+    vi.mocked(deploymentsApi.approve).mockResolvedValue({
+      deployment_id: "dep-test",
+      state: "DEPLOYING",
+    });
+
+    const onActionComplete = vi.fn();
+    render(
+      <RemediationAgentView
+        deploymentId="dep-test"
+        pipelineState="AWAITING_APPROVAL"
+        remediationChanges={mockChanges}
+        onActionComplete={onActionComplete}
+      />
+    );
+
+    const approveBtn = screen.getByRole("button", { name: /Approve & Continue Pipeline/i });
+    fireEvent.click(approveBtn);
+
+    await waitFor(() => {
+      expect(deploymentsApi.approve).toHaveBeenCalledWith("dep-test", "Web User");
+      expect(screen.getByText("Approved & Applied")).toBeInTheDocument();
+      expect(onActionComplete).toHaveBeenCalled();
+    });
+  });
+
+  it("handles reject button click after confirmation", async () => {
+    vi.mocked(window.confirm).mockReturnValue(true);
+    vi.mocked(deploymentsApi.reject).mockResolvedValue({
+      deployment_id: "dep-test",
+      state: "FAILED",
+    });
+
+    const onActionComplete = vi.fn();
+    render(
+      <RemediationAgentView
+        deploymentId="dep-test"
+        remediationChanges={mockChanges}
+        onActionComplete={onActionComplete}
+      />
+    );
+
+    const rejectBtn = screen.getByRole("button", { name: /Reject Fixes/i });
+    fireEvent.click(rejectBtn);
+
+    await waitFor(() => {
+      expect(deploymentsApi.reject).toHaveBeenCalledWith("dep-test");
+      expect(onActionComplete).toHaveBeenCalled();
+    });
+  });
+
+  it("handles re-run button click", async () => {
+    vi.mocked(deploymentsApi.rerunRemediation).mockResolvedValue({
+      deployment_id: "dep-test",
+      status: "pending",
+      attempt: 2,
+      issues_resolved: [],
+      issues_skipped: [],
+      files_changed: [],
+      tool_calls_count: 0,
+      result_available: false,
+    });
+
+    render(
+      <RemediationAgentView
+        deploymentId="dep-test"
+        remediationChanges={mockChanges}
+      />
+    );
+
+    const rerunBtn = screen.getByRole("button", { name: /Re-run Agent/i });
+    fireEvent.click(rerunBtn);
+
+    await waitFor(() => {
+      expect(deploymentsApi.rerunRemediation).toHaveBeenCalledWith("dep-test");
+    });
+  });
+});

@@ -8,8 +8,27 @@ venv311/
 __pycache__/
 *.pyc
 
+# Databases & local stores
+*.db
+*.sqlite
+*.sqlite3
+
 # Environment variables
 .env
+.env.*
+!.env.example
+
+# Node / Frontend build outputs
+node_modules/
+**/node_modules/
+.next/
+**/.next/
+out/
+build/
+dist/
+next-env.d.ts
+.turbo/
+
 # Local state
 *.db
 backups/
