@@ -22,7 +22,7 @@ const defaultProjects: Project[] = [
   {
     id: "1",
     name: "My Portfolio",
-    description: "Personal portfolio application with static site generator and modern CSS.",
+    description: "Personal portfolio application with static site generator and modern styling.",
     status: "Deployed",
     updated: "2 hours ago",
     repo: "github.com/example/frontend",
@@ -49,25 +49,25 @@ const statusStyles: Record<string, { bg: string; text: string; border: string; d
   Deployed: {
     bg: "bg-emerald-500/10",
     text: "text-emerald-400",
-    border: "border-emerald-500/30",
+    border: "border-emerald-500/20",
     dot: "bg-emerald-400 shadow-[0_0_8px_#34d399]",
   },
   Processing: {
     bg: "bg-amber-500/10",
     text: "text-amber-400",
-    border: "border-amber-500/30",
+    border: "border-amber-500/20",
     dot: "bg-amber-400 shadow-[0_0_8px_#fbbf24]",
   },
   Pending: {
     bg: "bg-amber-500/10",
     text: "text-amber-400",
-    border: "border-amber-500/30",
+    border: "border-amber-500/20",
     dot: "bg-amber-400 shadow-[0_0_8px_#fbbf24]",
   },
   Failed: {
     bg: "bg-rose-500/10",
     text: "text-rose-400",
-    border: "border-rose-500/30",
+    border: "border-rose-500/20",
     dot: "bg-rose-400 shadow-[0_0_8px_#f87171]",
   },
 };
@@ -94,12 +94,11 @@ function SemiCircleGauge({
         >
           <defs>
             <linearGradient id="dashboardGauge" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#06b6d4" />
-              <stop offset="60%" stopColor="#3b82f6" />
-              <stop offset="100%" stopColor="#818cf8" />
+              <stop offset="0%" stopColor="#34d399" />
+              <stop offset="100%" stopColor="#10b981" />
             </linearGradient>
             <filter id="dashboardGlow">
-              <feGaussianBlur stdDeviation="3.5" result="blur" />
+              <feGaussianBlur stdDeviation="3" result="blur" />
               <feMerge>
                 <feMergeNode in="blur" />
                 <feMergeNode in="SourceGraphic" />
@@ -111,7 +110,7 @@ function SemiCircleGauge({
           <path
             d="M 18 100 A 82 82 0 0 1 182 100"
             fill="none"
-            stroke="#181a20"
+            stroke="#1f1f23"
             strokeWidth="12"
             strokeLinecap="round"
           />
@@ -135,7 +134,7 @@ function SemiCircleGauge({
           <span className="font-heading text-4xl font-extrabold tracking-tight text-white">
             {progress}%
           </span>
-          <span className="mt-1 font-mono text-[10px] uppercase tracking-widest text-cyan-400">
+          <span className="mt-1 font-mono text-[10px] uppercase tracking-widest text-zinc-400">
             {label}
           </span>
         </div>
@@ -162,7 +161,7 @@ function StatCard({
   icon: React.ReactNode;
 }) {
   return (
-    <div className="group relative overflow-hidden rounded-2xl border border-zinc-800/80 bg-[#0c0e12]/90 p-5 transition-all duration-300 hover:-translate-y-0.5 hover:border-zinc-700 sm:p-6">
+    <div className="group relative overflow-hidden rounded-2xl border border-zinc-800 bg-[#121215] p-5 transition-all duration-300 hover:border-zinc-700 sm:p-6">
       <div className="relative flex items-center justify-between">
         <span className="font-mono text-xs uppercase tracking-wider text-zinc-400">
           {label}
@@ -187,10 +186,10 @@ function ProjectCard({ project }: { project: Project }) {
   const style = statusStyles[project.status] || statusStyles.Processing;
 
   return (
-    <div className="group relative flex min-h-[220px] flex-col justify-between overflow-hidden rounded-2xl border border-zinc-800/80 bg-[#0c0e12]/90 p-6 transition-all duration-300 hover:-translate-y-0.5 hover:border-zinc-700 hover:bg-[#101319]">
+    <div className="group relative flex min-h-[220px] flex-col justify-between overflow-hidden rounded-2xl border border-zinc-800 bg-[#121215] p-6 transition-all duration-300 hover:border-zinc-700 hover:bg-[#16161a]">
       <div>
         <div className="flex items-center justify-between gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900/80 text-cyan-400 font-mono text-sm">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900 text-zinc-300 font-mono text-sm">
             ◈
           </div>
 
@@ -200,7 +199,7 @@ function ProjectCard({ project }: { project: Project }) {
           </span>
         </div>
 
-        <h3 className="mt-5 font-heading text-lg font-bold tracking-tight text-white group-hover:text-cyan-300 transition-colors">
+        <h3 className="mt-5 font-heading text-lg font-bold tracking-tight text-white group-hover:text-zinc-200 transition-colors">
           {project.name}
         </h3>
 
@@ -209,11 +208,11 @@ function ProjectCard({ project }: { project: Project }) {
         </p>
       </div>
 
-      <div className="mt-6 flex items-center justify-between border-t border-zinc-800/60 pt-4 font-mono text-xs">
+      <div className="mt-6 flex items-center justify-between border-t border-zinc-800/80 pt-4 font-mono text-xs">
         <span className="text-zinc-500">Updated {project.updated}</span>
         <Link
           href={`/projects/${project.id}`}
-          className="inline-flex items-center gap-1 text-zinc-300 transition-colors group-hover:text-cyan-400"
+          className="inline-flex items-center gap-1 text-zinc-300 transition-colors group-hover:text-white"
         >
           <span>Open project</span>
           <ArrowUpRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
@@ -264,25 +263,21 @@ export default function ProjectsPage() {
   }, [projects, searchTerm, selectedStatus]);
 
   return (
-    <main className="relative min-h-screen overflow-hidden bg-[#08090d] text-zinc-100 selection:bg-cyan-500/20 selection:text-cyan-200">
-      {/* Ambient glows */}
-      <div className="pointer-events-none absolute -left-40 top-32 h-[500px] w-[500px] rounded-full bg-cyan-500/[0.06] blur-[150px]" />
-      <div className="pointer-events-none absolute right-0 top-1/3 h-[500px] w-[500px] rounded-full bg-indigo-500/[0.06] blur-[150px]" />
-
+    <main className="relative min-h-screen bg-[#09090b] text-zinc-100 selection:bg-zinc-800 selection:text-white">
       <div className="relative z-10 mx-auto max-w-[1380px] px-5 pb-20 sm:px-8 lg:px-12">
         <Navbar />
 
         {/* 1. Header Section */}
         <section className="flex flex-col justify-between gap-6 pb-10 pt-12 sm:pt-16 lg:flex-row lg:items-end">
           <div className="max-w-2xl">
-            <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1.5 font-mono text-xs uppercase tracking-wider text-emerald-300">
+            <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-zinc-800 bg-zinc-900/80 px-3.5 py-1.5 font-mono text-xs uppercase tracking-wider text-zinc-300">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
               Your Control Centre
             </div>
 
             <h1 className="font-heading text-3xl font-extrabold tracking-tight text-white sm:text-4xl lg:text-5xl">
               YOUR DASHBOARD <br />
-              <span className="text-cyan-400">AT A GLANCE.</span>
+              <span className="text-zinc-400">AT A GLANCE.</span>
             </h1>
 
             <p className="mt-4 text-sm leading-relaxed text-zinc-400 sm:text-base">
@@ -337,9 +332,9 @@ export default function ProjectsPage() {
         {/* 3. Middle Section: Deployment Overview & What's Next */}
         <section className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Left: Deployment Analytics with Gauge */}
-          <div className="rounded-2xl border border-zinc-800/80 bg-[#0c0e12]/90 p-6 lg:col-span-7 flex flex-col justify-between">
+          <div className="rounded-2xl border border-zinc-800 bg-[#121215] p-6 lg:col-span-7 flex flex-col justify-between">
             <div>
-              <p className="font-mono text-xs uppercase tracking-wider text-cyan-400">
+              <p className="font-mono text-xs uppercase tracking-wider text-zinc-400">
                 Deployment Analytics
               </p>
               <h2 className="mt-1 font-heading text-xl font-bold tracking-tight text-white">
@@ -408,15 +403,15 @@ export default function ProjectsPage() {
               </div>
             </div>
 
-            <p className="border-t border-zinc-800/60 pt-4 text-xs text-zinc-500">
+            <p className="border-t border-zinc-800/80 pt-4 text-xs text-zinc-500">
               Deployment rate represents the percentage of projects currently marked as deployed.
             </p>
           </div>
 
           {/* Right: Quick Access & Actions */}
-          <div className="rounded-2xl border border-zinc-800/80 bg-[#0c0e12]/90 p-6 lg:col-span-5 flex flex-col justify-between">
+          <div className="rounded-2xl border border-zinc-800 bg-[#121215] p-6 lg:col-span-5 flex flex-col justify-between">
             <div>
-              <p className="font-mono text-xs uppercase tracking-wider text-cyan-400">
+              <p className="font-mono text-xs uppercase tracking-wider text-zinc-400">
                 Quick Access
               </p>
               <h2 className="mt-1 font-heading text-xl font-bold tracking-tight text-white">
@@ -430,14 +425,14 @@ export default function ProjectsPage() {
             <div className="my-6 space-y-3.5">
               <Link
                 href="/projects/new"
-                className="group flex items-center justify-between rounded-xl border border-zinc-800 bg-[#0e1014] p-4 transition-all hover:border-zinc-700 hover:bg-[#14161d]"
+                className="group flex items-center justify-between rounded-xl border border-zinc-800 bg-[#0d0d10] p-4 transition-all hover:border-zinc-700 hover:bg-[#16161a]"
               >
                 <div className="flex items-center gap-3.5">
-                  <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-700 bg-zinc-800 text-cyan-400">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-700 bg-zinc-800 text-white">
                     <Plus className="h-4 w-4" />
                   </span>
                   <div>
-                    <h3 className="text-sm font-semibold text-white group-hover:text-cyan-300 transition-colors">
+                    <h3 className="text-sm font-semibold text-white group-hover:text-zinc-200 transition-colors">
                       Create a project
                     </h3>
                     <p className="text-xs text-zinc-500">
@@ -445,19 +440,19 @@ export default function ProjectsPage() {
                     </p>
                   </div>
                 </div>
-                <ArrowRight className="h-4 w-4 text-zinc-500 transition-transform group-hover:translate-x-1 group-hover:text-cyan-400" />
+                <ArrowRight className="h-4 w-4 text-zinc-500 transition-transform group-hover:translate-x-1 group-hover:text-white" />
               </Link>
 
               <Link
                 href="/features"
-                className="group flex items-center justify-between rounded-xl border border-zinc-800 bg-[#0e1014] p-4 transition-all hover:border-zinc-700 hover:bg-[#14161d]"
+                className="group flex items-center justify-between rounded-xl border border-zinc-800 bg-[#0d0d10] p-4 transition-all hover:border-zinc-700 hover:bg-[#16161a]"
               >
                 <div className="flex items-center gap-3.5">
-                  <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-700 bg-zinc-800 text-indigo-400">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-zinc-700 bg-zinc-800 text-zinc-300">
                     <Sparkles className="h-4 w-4" />
                   </span>
                   <div>
-                    <h3 className="text-sm font-semibold text-white group-hover:text-indigo-300 transition-colors">
+                    <h3 className="text-sm font-semibold text-white group-hover:text-zinc-200 transition-colors">
                       Explore AgentCloud
                     </h3>
                     <p className="text-xs text-zinc-500">
@@ -465,12 +460,12 @@ export default function ProjectsPage() {
                     </p>
                   </div>
                 </div>
-                <ArrowRight className="h-4 w-4 text-zinc-500 transition-transform group-hover:translate-x-1 group-hover:text-indigo-400" />
+                <ArrowRight className="h-4 w-4 text-zinc-500 transition-transform group-hover:translate-x-1 group-hover:text-white" />
               </Link>
             </div>
 
-            <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/[0.05] p-3 text-center">
-              <p className="font-mono text-[11px] text-cyan-300">
+            <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 text-center">
+              <p className="font-mono text-[11px] text-zinc-400">
                 16-state optimistic concurrency engine active
               </p>
             </div>
@@ -481,7 +476,7 @@ export default function ProjectsPage() {
         <section className="mt-12 space-y-6">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
             <div>
-              <p className="font-mono text-xs uppercase tracking-wider text-cyan-400">
+              <p className="font-mono text-xs uppercase tracking-wider text-zinc-400">
                 Your Workspace
               </p>
               <h2 className="mt-1 font-heading text-2xl font-bold tracking-tight text-white">
@@ -494,7 +489,7 @@ export default function ProjectsPage() {
 
             <div className="flex items-center gap-3">
               {/* Filter Pills */}
-              <div className="flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-[#0c0e12] p-1 font-mono text-xs">
+              <div className="flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-[#121215] p-1 font-mono text-xs">
                 {["All", "Deployed", "Processing", "Failed"].map((status) => (
                   <button
                     key={status}
@@ -510,7 +505,7 @@ export default function ProjectsPage() {
                 ))}
               </div>
 
-              <span className="rounded-full border border-zinc-800 bg-[#0c0e12] px-3.5 py-1.5 font-mono text-xs text-zinc-400">
+              <span className="rounded-full border border-zinc-800 bg-[#121215] px-3.5 py-1.5 font-mono text-xs text-zinc-400">
                 {filteredProjects.length} projects
               </span>
             </div>
@@ -524,17 +519,17 @@ export default function ProjectsPage() {
           </div>
 
           {filteredProjects.length === 0 && (
-            <div className="rounded-2xl border border-zinc-800/80 bg-[#0c0e12]/60 py-16 text-center">
+            <div className="rounded-2xl border border-zinc-800 bg-[#121215] py-16 text-center">
               <p className="font-mono text-sm text-zinc-400">No projects found matching the criteria.</p>
             </div>
           )}
         </section>
 
         {/* 5. Bottom Workflow Banner */}
-        <section className="mt-14 overflow-hidden rounded-2xl border border-zinc-800/80 bg-gradient-to-r from-[#0c0e14] via-[#10131d] to-[#0c0e14] p-8 sm:p-10">
+        <section className="mt-14 overflow-hidden rounded-2xl border border-zinc-800 bg-gradient-to-r from-[#121215] via-[#16161a] to-[#121215] p-8 sm:p-10">
           <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
             <div>
-              <p className="font-mono text-xs uppercase tracking-widest text-cyan-400">
+              <p className="font-mono text-xs uppercase tracking-widest text-zinc-400">
                 The AgentCloud Workflow
               </p>
               <h2 className="mt-2 font-heading text-2xl font-bold tracking-tight text-white sm:text-3xl">
@@ -558,7 +553,7 @@ export default function ProjectsPage() {
         </section>
 
         {/* Minimal Footer */}
-        <footer className="mt-14 flex flex-col items-center justify-between gap-4 border-t border-zinc-800/60 pt-8 sm:flex-row font-mono text-xs text-zinc-500">
+        <footer className="mt-14 flex flex-col items-center justify-between gap-4 border-t border-zinc-800/80 pt-8 sm:flex-row font-mono text-xs text-zinc-500">
           <div className="flex items-center gap-2">
             <span className="font-heading font-bold text-zinc-300">AgentCloud</span>
           </div>

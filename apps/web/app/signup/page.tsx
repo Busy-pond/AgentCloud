@@ -38,71 +38,65 @@ export default function SignupPage() {
   }
 
   return (
-    <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#08090d] px-5 py-12 text-zinc-100 selection:bg-cyan-500/20 selection:text-cyan-200">
-      {/* Ambient background glows */}
-      <div className="pointer-events-none absolute -left-40 top-1/4 h-[480px] w-[480px] rounded-full bg-cyan-500/[0.08] blur-[140px]" />
-      <div className="pointer-events-none absolute -right-32 bottom-1/4 h-[480px] w-[480px] rounded-full bg-indigo-500/[0.08] blur-[140px]" />
-
-      <div className="relative z-10 w-full max-w-[1060px]">
+    <main className="relative flex min-h-screen items-center justify-center bg-[#09090b] px-5 py-12 text-zinc-100 selection:bg-zinc-800 selection:text-white">
+      <div className="relative z-10 w-full max-w-[1040px]">
         {/* Brand Logo Header */}
         <div className="mb-8 flex justify-center">
           <Link
             href="/"
-            className="group inline-flex items-center gap-3 rounded-xl border border-zinc-800/80 bg-[#0e1014]/80 px-4 py-2 backdrop-blur-md transition-all hover:border-zinc-700 hover:bg-[#13161c]"
+            className="group inline-flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-[#121215] px-4 py-2 transition-all hover:border-zinc-700 hover:bg-[#18181b]"
           >
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-cyan-500/30 bg-cyan-500/10 text-cyan-400 font-mono text-sm font-bold">
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-zinc-700 bg-zinc-900 text-white font-mono text-xs font-bold">
               ◈
             </span>
-            <span className="font-heading text-lg font-bold tracking-tight text-white">
-              Agent<span className="text-cyan-400">Cloud</span>
+            <span className="font-heading text-base font-bold tracking-tight text-white">
+              Agent<span className="text-zinc-400">Cloud</span>
             </span>
           </Link>
         </div>
 
         {/* Dual-Column Auth Container */}
-        <div className="grid overflow-hidden rounded-2xl border border-zinc-800/80 bg-[#0c0e12]/95 shadow-2xl backdrop-blur-xl lg:grid-cols-2">
+        <div className="grid overflow-hidden rounded-2xl border border-zinc-800 bg-[#121215] shadow-2xl lg:grid-cols-2">
           {/* Left Panel: Value Proposition & Onboarding Intro */}
-          <section className="relative flex min-h-[560px] flex-col justify-between border-b border-zinc-800/80 p-8 sm:p-12 lg:border-b-0 lg:border-r">
-            <div className="pointer-events-none absolute -right-16 top-16 h-56 w-56 rounded-full bg-cyan-500/[0.06] blur-[90px]" />
-
+          <section className="relative flex min-h-[560px] flex-col justify-between border-b border-zinc-800 p-8 sm:p-12 lg:border-b-0 lg:border-r">
             <div>
-              <div className="inline-flex items-center gap-2.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3.5 py-1.5 font-mono text-xs uppercase tracking-wider text-cyan-300">
-                <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_#22d3ee]" />
+              <div className="inline-flex items-center gap-2 rounded-full border border-zinc-800 bg-zinc-900/80 px-3 py-1 font-mono text-xs uppercase tracking-wider text-zinc-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
                 Build / Analyze / Deploy
               </div>
 
               <h1 className="mt-8 font-heading text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
                 START <br />
-                <span className="text-cyan-400">BUILDING.</span>
+                <span className="text-zinc-400">BUILDING.</span>
               </h1>
 
-              <p className="mt-5 max-w-sm text-sm leading-relaxed text-zinc-400">
+              <p className="mt-4 max-w-sm text-sm leading-relaxed text-zinc-400">
                 Create your workspace and bring your repositories, AST code analysis,
                 and zero-configuration development sandboxes together.
               </p>
             </div>
 
             <div className="mt-12 space-y-4">
-              <div className="h-px w-full bg-zinc-800/80" />
+              <div className="h-px w-full bg-zinc-800" />
 
               <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5 font-mono text-xs text-zinc-400">
                 <span className="inline-flex items-center gap-1.5 text-zinc-300">
-                  <Check className="h-3.5 w-3.5 text-cyan-400" /> Connect Repositories
+                  <Check className="h-3.5 w-3.5 text-emerald-400" /> Connect Repositories
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-zinc-300">
-                  <Check className="h-3.5 w-3.5 text-cyan-400" /> Analyze Code
+                  <Check className="h-3.5 w-3.5 text-emerald-400" /> Analyze Code
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-zinc-300">
-                  <Check className="h-3.5 w-3.5 text-cyan-400" /> Manage Deployments
+                  <Check className="h-3.5 w-3.5 text-emerald-400" /> Manage Deployments
                 </span>
               </div>
             </div>
           </section>
 
           {/* Right Panel: Account Creation Form */}
-          <section className="flex flex-col justify-center p-8 sm:p-12 bg-[#090b0e]/60">
+          <section className="flex flex-col justify-center p-8 sm:p-12 bg-[#0d0d10]">
             <div className="mb-6">
-              <p className="font-mono text-xs uppercase tracking-wider text-cyan-400">
+              <p className="font-mono text-xs uppercase tracking-wider text-zinc-400">
                 Create Your Account
               </p>
               <h2 className="mt-2 font-heading text-2xl font-bold tracking-tight text-white sm:text-3xl">
@@ -121,8 +115,8 @@ export default function SignupPage() {
             )}
 
             {message && (
-              <div className="mb-5 flex items-center gap-2 rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-3 text-xs text-cyan-300">
-                <Check className="h-4 w-4 shrink-0 text-cyan-400" />
+              <div className="mb-5 flex items-center gap-2 rounded-xl border border-zinc-700 bg-zinc-900/90 p-3 text-xs text-zinc-200">
+                <Check className="h-4 w-4 shrink-0 text-emerald-400" />
                 <span>{message}</span>
               </div>
             )}
@@ -144,7 +138,7 @@ export default function SignupPage() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Your name"
-                  className="w-full rounded-xl border border-zinc-800 bg-[#0b0d11] px-4 py-2.5 text-sm text-white placeholder:text-zinc-600 outline-none transition-all focus:border-cyan-500/60 focus:ring-1 focus:ring-cyan-500/30"
+                  className="w-full rounded-xl border border-zinc-800 bg-[#09090b] px-4 py-2.5 text-sm text-white placeholder:text-zinc-600 outline-none transition-all focus:border-zinc-500 focus:ring-1 focus:ring-zinc-600"
                 />
               </div>
 
@@ -164,7 +158,7 @@ export default function SignupPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@company.com"
-                  className="w-full rounded-xl border border-zinc-800 bg-[#0b0d11] px-4 py-2.5 text-sm text-white placeholder:text-zinc-600 outline-none transition-all focus:border-cyan-500/60 focus:ring-1 focus:ring-cyan-500/30"
+                  className="w-full rounded-xl border border-zinc-800 bg-[#09090b] px-4 py-2.5 text-sm text-white placeholder:text-zinc-600 outline-none transition-all focus:border-zinc-500 focus:ring-1 focus:ring-zinc-600"
                 />
               </div>
 
@@ -185,7 +179,7 @@ export default function SignupPage() {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="At least 8 characters"
-                    className="w-full rounded-xl border border-zinc-800 bg-[#0b0d11] px-4 py-2.5 pr-12 text-sm text-white placeholder:text-zinc-600 outline-none transition-all focus:border-cyan-500/60 focus:ring-1 focus:ring-cyan-500/30"
+                    className="w-full rounded-xl border border-zinc-800 bg-[#09090b] px-4 py-2.5 pr-12 text-sm text-white placeholder:text-zinc-600 outline-none transition-all focus:border-zinc-500 focus:ring-1 focus:ring-zinc-600"
                   />
                   <button
                     type="button"
@@ -218,7 +212,7 @@ export default function SignupPage() {
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Re-enter your password"
-                  className="w-full rounded-xl border border-zinc-800 bg-[#0b0d11] px-4 py-2.5 text-sm text-white placeholder:text-zinc-600 outline-none transition-all focus:border-cyan-500/60 focus:ring-1 focus:ring-cyan-500/30"
+                  className="w-full rounded-xl border border-zinc-800 bg-[#09090b] px-4 py-2.5 text-sm text-white placeholder:text-zinc-600 outline-none transition-all focus:border-zinc-500 focus:ring-1 focus:ring-zinc-600"
                 />
               </div>
 
@@ -237,7 +231,7 @@ export default function SignupPage() {
               Already have an account?{" "}
               <Link
                 href="/login"
-                className="font-medium text-cyan-400 hover:text-cyan-300 transition-colors underline-offset-4 hover:underline"
+                className="font-medium text-white hover:text-zinc-200 transition-colors underline-offset-4 hover:underline"
               >
                 Log in
               </Link>
@@ -246,7 +240,7 @@ export default function SignupPage() {
             <div className="mt-4 text-center">
               <Link
                 href="/"
-                className="font-mono text-[11px] text-zinc-500 hover:text-zinc-400 transition-colors"
+                className="font-mono text-[11px] text-zinc-500 hover:text-zinc-300 transition-colors"
               >
                 ← Back to home
               </Link>
