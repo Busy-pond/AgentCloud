@@ -26,6 +26,12 @@ def real_docker_client():
 @pytest.fixture
 def clean_manager(real_docker_client):
     """Provides a SandboxManager instance that automatically tears down any remaining sandboxes after each test."""
+    for c in real_docker_client.containers.list(all=True):
+        if c.name.startswith("sbx-cnt-"):
+            try:
+                c.remove(force=True)
+            except Exception:
+                pass
     manager = SandboxManager(
         provider_factory=lambda: DockerSandboxProvider(docker_client=real_docker_client)
     )

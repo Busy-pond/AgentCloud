@@ -51,7 +51,7 @@ using the provided tools. You must never guess credentials or hallucinate secret
 - write_file(path, content)         Create a new file
 - modify_file(path, target, replacement)  Replace text in an existing file
 - delete_file(path)                 Remove a file
-- run_command(command, timeout=60)  Execute a shell command in the sandbox
+- run_command(command, timeout=60)  Run ONE allowlisted command (ls, cat, grep, find, python, python3, node, npm, pip, git) in the repository root; no shell operators, no network
 - git_diff()                        Show all changes made so far
 - run_analyzer()                    Re-run the readiness analyzer (call at end)
 
@@ -108,7 +108,7 @@ Write "{root}/.dockerignore" with these entries:
 TASK: Generate a pinned requirements file for the {component} Python backend.
 
 Steps:
-1. Call run_command("cd {root} && pip freeze") to get currently installed packages.
+1. Call run_command("pip freeze") to get currently installed packages (the command runs at the repository root).
 2. Read "{root}/requirements.txt" if it exists.
 3. If requirements.txt is missing, write a minimal one based on detected imports.
 4. Write the result to "{root}/requirements.txt".

@@ -1,295 +1,122 @@
-# Git Start-of-Day Checklist
+# AgentCloud
 
-**Every team member must run these commands before starting work.**
+AgentCloud is a platform designed to automatically analyze repositories for deployment readiness and provide AI-driven automated remediation for issues found. It clones repositories in an isolated Docker sandbox, runs a deep inspection engine to discover missing configurations, and leverages an AI agent to fix those issues directly within the sandbox.
 
-## 1. Open the project
+## Architecture Overview
 
-```powershell
-cd D:\Coding\AgentCloud
+```mermaid
+graph TD
+    A[AgentCloud Backend API] -->|Manages| B(Docker Sandbox Manager)
+    B -->|Provisions| C[Isolated Docker Sandbox]
+    C -->|1. Clones Repo| D[Target Repository]
+    C -->|2. Runs Analyzer| E[Deep Inspection Engine]
+    E -->|Outputs Issues| A
+    A -->|Triggers Remediation| F[AI Remediation Agent]
+    F -->|Executes Sandbox Tools| C
+    F -->|Generates Fixes| D
 ```
 
-## 2. Check your current branch and changes
+## System Components
 
-```powershell
-git status
-git branch
-```
+| Component | Path | Description |
+| ----------- | ------ | ------------- |
+| **Backend API** | `apps/backend/` | FastAPI backend orchestrating sandboxes, GitHub apps, repository analysis, database/auth, and AI remediation pipelines. |
+| **Web App (Next.js)** | `apps/web/` | Modern Next.js 15 dashboard for managing projects, repositories, deployment pipelines, and settings. |
+| **Streamlit Dashboard** | `apps/frontend/` | Interactive Streamlit analytics UI for live sandbox telemetry, metrics, log streaming, and manual test execution. |
+| **Database & Migrations** | `alembic/`, `apps/backend/models/`, `apps/backend/db/` | PostgreSQL async SQLAlchemy engine and Alembic migrations tracking users, projects, repositories, and GitHub connections. |
+| **Docker Tester** | `services/docker-tester/` | Ephemeral sandbox runtime manager enforcing resource limits, security policies, and lifecycle state machines (`SandboxManager`). |
+| **Repo Scanner Analyzer** | `services/repo-scanner/analyzer/` | Deep inspection engine analyzing tech stacks, databases, frameworks, environment files, and deployment readiness. |
+| **Repo Scanner Agent** | `services/repo-scanner/agent/` | AI remediation agent (Gemini / Groq LLM integration) executing sandbox tools to automatically repair deployment issues. |
+| **Sandbox Container** | `Dockerfile.sandbox` | Isolated container image bundling the analyzer engine and toolchain to clone and remediate code in isolation. |
 
-Make sure you are on **your own feature branch**, not `main`.
+## Documentation Hub
 
-Example:
+Explore the guides, architecture specifications, API references, and subsystem READMEs across the repository:
 
-```text
-* Rinav
-  main
-```
+### 🏛️ Architecture & System Design
 
-> **Team rule:** You must always do your work on your own branch.  
-> **Never develop directly on `main`.**
+- [Architecture Overview](docs/architecture/overview.md) — Multi-service architecture, isolation design, and data flow.
+- [System Architecture Diagram](docs/architecture/diagram.md) — End-to-end Mermaid diagram of the 4-phase execution lifecycle.
+- [Project Implementation Status](docs/IMPLEMENTATION_STATUS.md) — Comprehensive status of all components and roadmap features.
+- [Remediation Architecture & Plan](PHASE2_REMEDIATION_PLAN.md) — Remediation agent technical spec, tool definitions, and design.
 
-## 3. If you do not have a branch yet, create one
+### 🔌 API & Integration Reference
 
-First make sure you have the latest `main`:
+- [API Reference Guide](docs/api/README.md) — Complete endpoint reference for Authentication, Users, Projects, Repositories, Sandboxes, and AI Remediation.
+- [GitHub Integration & Team Rules](docs/github_rules.md) — Daily git workflow, branching guidelines, commit rules, and PR standards.
 
-```powershell
-git switch main
-git pull
-```
+### 🚀 Core Platform Features
 
-Then create your own branch:
+- [Deployment Orchestration & Integration Guide](docs/features/orchestration.md) — Member 4 background workflow engine connecting analyzer, sandbox, agent remediation, Docker tester, pre-deployment gates, and SSE streaming.
+- [Backend Pipeline & Remediation](docs/features/backend_pipeline.md) — Multi-stage analysis and AI remediation pipeline guide with testing commands.
+- [Sandbox Environment Guide](docs/features/sandbox.md) — Guide to building and executing isolated Docker sandboxes.
+- [Sandbox Dependency Provisioning Strategy](docs/sandbox_dependencies_strategy.md) — Architectural decision record on dynamic loading vs pre-baked containers.
+- [Automated Testing Guide](docs/features/testing.md) — Discovering and running the test suite via the centralized runner script.
+- [Product Verification Plan](docs/PRODUCT_VERIFICATION_PLAN.md) — Comprehensive quality assurance criteria, OCC verification, and subsystem test matrices.
 
-```powershell
-git switch -c YOUR-BRANCH-NAME
-```
+### 📦 Subsystem Documentation
 
-Example:
-
-```powershell
-git switch -c Ravi
-```
-
-Push the new branch to GitHub:
-
-```powershell
-git push -u origin YOUR-BRANCH-NAME
-```
-
-After this, future pushes only require:
-
-```powershell
-git push
-```
-
-> **Branch naming:** Use a clear name that identifies you or your feature.
+- [Backend Service (`apps/backend`)](apps/backend/README.md) — FastAPI control plane, database schema, Alembic migrations, and route handlers.
+- [Web Application (`apps/web`)](apps/web/README.md) — Next.js 15 web app, project dashboard, creation wizard, and settings.
+- [Frontend Analytics Console (`apps/frontend`)](apps/frontend/README.md) — Streamlit telemetry cockpit, auto-service starter, and live log viewer.
+- [Services Engine (`services`)](services/README.md) — Core backend engines overview.
+- [Docker Tester Engine (`services/docker-tester`)](services/docker-tester/README.md) — Sandbox lifecycle state machine, resource bounds, and cleanup manager.
+- [Repository Scanner (`services/repo-scanner`)](services/repo-scanner/README.md) — Deep inspection engine and AI remediation agent modules.
 
 ---
 
-## 4. Get the latest changes from GitHub
+## GitHub Rules & Push Workflow
 
-```powershell
-git fetch origin
-```
+To maintain code quality and prevent merge conflicts across the team, all contributors must strictly adhere to the following Git workflow.
 
-## 5. Update your own branch
-
-```powershell
-git pull
-```
-
-## 6. Bring the latest `main` into your branch
-
-```powershell
-git merge origin/main
-```
-
-If Git says:
-
-```text
-Already up to date.
-```
-
-you are ready to work.
-
-> **Important:** You may merge `origin/main` **into your own branch** to stay updated.
+> [!IMPORTANT]
 >
-> **You must NOT merge your branch into `main` yourself.**
+> - **Never commit or push directly to `main`.**
+> - **Always work on your dedicated personal or feature branch.**
+> - **Never merge your branch into `main` directly.** Pull Requests are reviewed and merged exclusively by repository maintainers (**Rinav / Rohan**).
 
-## 7. Final check
+### Workflow Overview
 
-```powershell
-git status
+```mermaid
+graph LR
+    A[main] -->|git switch -c your-branch| B[Feature Branch]
+    B -->|git add & commit| C[Local Commits]
+    C -->|git push -u origin your-branch| D[Remote Branch]
+    D -->|Open PR on GitHub| E[Pull Request]
+    E -->|Reviewed & Approved| F[Merged into main]
 ```
 
-Ideally:
+### Daily Git Checklist & Commands
 
-```text
-nothing to commit, working tree clean
-```
+#### 1. Start-of-Day: Sync with `main`
 
----
+Always pull the latest changes before starting work:
 
-# Start Working
+```bash
+# Switch to main and get latest updates
+git switch main
+git pull origin main
 
-Only after completing the checklist above should you begin making changes.
+# Switch to your existing feature branch (or create a new one)
+git switch <your-branch-name>
+# (To create a new branch: git switch -c <your-branch-name>)
 
-### When finished working
-
-```powershell
-git add .
-git commit -m "Describe your changes"
-git push
-```
-
-For a new branch, push it for the first time with:
-
-```powershell
-git push -u origin YOUR-BRANCH-NAME
-```
-
-After that, simply use:
-
-```powershell
-git push
-```
-
----
-
-# Pull Request and Merging Rules
-
-### Every member must follow these rules
-
-- **Always work on your own branch.**
-- **Never commit directly to `main`.**
-- **Never merge your own branch into `main`.**
-- **Never merge another member's branch into `main`.**
-- **Rinav and Rohan are the only members who merge code into `main`.**
-- When your work is ready, **push your branch and create/update a Pull Request**.
-- Wait for **Rinav or Rohan** to review and merge the Pull Request.
-
-### Typical workflow
-
-```text
-main
-  │
-  ├── Member creates own branch
-  │
-  ▼
-feature/member-branch
-  │
-  ├── Make changes
-  ├── Test
-  ├── Commit
-  └── Push
-  │
-  ▼
-Pull Request → main
-  │
-  ▼
-Rinav / Rohan review
-  │
-  ▼
-Rinav / Rohan merge into main
-```
-
----
-
-# Important Rules
-
-**Never start development directly on `main`.**
-
-**Always work on your own branch.**
-
-**Only Rinav and Rohan merge code into `main`.**
-
-**Never use `git restore` or delete files to solve a Git error until you know whether the changes are needed.**
-
-If `git pull` says your local changes would be overwritten:
-
-```powershell
-git stash push -m "local work"
-git pull
-git stash pop
-```
-
-If there is a merge conflict, stop and resolve the conflict before continuing. If the conflict involves `main` or you are unsure how to resolve it, contact **Rinav or Rohan** rather than merging into `main yourself.
-
----
-
-## The 5 commands every member should remember
-
-```powershell
-git status
-git branch
-git fetch origin
-git pull
+# Sync the latest main into your feature branch
 git merge origin/main
 ```
 
-**Then work.**
+#### 2. Check Working State
 
----
+Confirm your current branch and active edits:
 
-## End-of-Day Quick Check
-
-Before finishing your work:
-
-```powershell
+```bash
 git status
-git add .
-git commit -m "Describe your changes"
-git push
+git branch
 ```
 
-Make sure your work is pushed to **your own branch** so it is available for review.
+#### 3. Stage and Commit Changes
 
----
-
-# Docker Analyzer Sandbox Guide
-
-The **Analyzer Sandbox** is an isolated container environment containing the repository scanner package (`services/repo-scanner/analyzer`) at `/opt/agentcloud/analyzer`, and a workspace (`/workspace`) where target repositories are cloned and analyzed without accessing the host machine.
-
-```text
-Docker Sandbox (agentcloud-analyzer-sandbox)
-├── /opt/agentcloud/analyzer/    <-- Pre-baked repository analyzer
-└── /workspace/                  <-- Target repository working directory
-```
-
----
-
-## 1. Build the Sandbox Image
-
-> **Important:** The build context must be the **AgentCloud repository root** so Docker can access both `Dockerfile.sandbox` and `services/repo-scanner/analyzer/`.
-
-From the project root:
-
-```powershell
-cd C:\Users\KIIT0001\AgentCloud
-docker build -f Dockerfile.sandbox -t agentcloud-analyzer-sandbox .
-```
-
-Verify that the image is built and available locally:
-
-```powershell
-docker images agentcloud-analyzer-sandbox
-```
-
----
-
-## 2. Launching the Sandbox via Python (`SandboxManager`)
-
-The orchestrator in `services/docker-tester` manages sandbox creation, security invariants, lifecycle limits, and execution.
-
-From the `services/docker-tester` directory:
-
-```powershell
-cd C:\Users\KIIT0001\AgentCloud\services\docker-tester
-$env:PYTHONPATH="src"; py src/sandbox/test_sandbox.py
-```
-
-This will:
-
-1. Initialize `SandboxManager` with `agentcloud-analyzer-sandbox`.
-2. Provision and start the container with security sandboxing flags.
-3. Verify that `/opt/agentcloud/analyzer` and `/workspace` exist inside the container.
-4. Output the container name and keep it alive for interactive inspection until you press `Ctrl+C`.
-
----
-
-## 3. Running Repository Analysis Inside the Sandbox
-
-### Step A: Shell into the active sandbox container
-
-Open a new PowerShell terminal and attach to the container:
-
-```powershell
-docker exec -it <container-name-or-id> /bin/sh
-```
-
-*(You can find the running container name with `docker ps` or use the name printed by `test_sandbox.py`, e.g., `sbx-cnt-sbx-xxxx`).*
-
-### Step B: Clone a target repository
-
-Inside the container:
+Make concise, meaningful commit messages:
 
 ```bash
 cd /workspace
@@ -350,12 +177,16 @@ try:
 We have significantly upgraded the backend architecture to support automated AI remediation.
 
 ### Phase 1: Isolated Sandbox Cloning
-Repository cloning now occurs **entirely inside the sandbox container** to ensure host security. 
+
+Repository cloning now occurs **entirely inside the sandbox container** to ensure host security.
+
 - Implemented in `apps/backend/sandbox_cloner.py`
 - Uses `agentcloud-analyzer-sandbox:latest` to run `git clone`.
 
 ### Phase 2: Deployment Readiness Analyzer
+
 The analyzer has been upgraded to a **Deep Inspection Engine** that detects:
+
 - Application frameworks and entry points
 - Infrastructure definitions (Dockerfiles, compose, nginx)
 - Database configurations
@@ -363,7 +194,9 @@ The analyzer has been upgraded to a **Deep Inspection Engine** that detects:
 - Outputs deterministic `DeploymentReadinessAnalysis` payloads.
 
 ### Phase 3: Sandboxed AI Remediation Agent
+
 Added a new AI Agent (`services/repo-scanner/agent/remediation_agent.py`) powered by Google Gemini.
+
 - Receives issues from Phase 2 (e.g., "Missing Dockerfile").
 - Uses highly restricted `SandboxTools` to execute commands inside the sandbox (e.g. `write_file`, `git_diff`).
 - Runs as a background background task in FastAPI (`apps/backend/remediation_routes.py`).
@@ -371,12 +204,14 @@ Added a new AI Agent (`services/repo-scanner/agent/remediation_agent.py`) powere
 ## How to Test the Full Backend Pipeline
 
 1. **Start the API Server**:
+
    ```powershell
    cd C:\Users\KIIT0001\AgentCloud\apps\backend
    uvicorn main:app --reload --port 8000
    ```
 
 2. **Trigger the Remediation Pipeline** (Simulated issue):
+
    ```powershell
    Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test" -Method Post -ContentType "application/json" -Body '{
        "sandbox_id": "analyzer-test",
@@ -386,16 +221,19 @@ Added a new AI Agent (`services/repo-scanner/agent/remediation_agent.py`) powere
    ```
 
 3. **Check the Status**:
+
    ```powershell
    Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test/status" -Method Get
    ```
 
 4. **View the Result and Tool Actions**:
+
    ```powershell
    Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test/result" -Method Get
    ```
 
 5. **View the Detailed Git Diff (Phase 4 UI)**:
+
    ```powershell
    Invoke-RestMethod -Uri "http://localhost:8000/remediate/analyzer-test/changes" -Method Get
    ```
@@ -425,6 +263,7 @@ cat Dockerfile
 We have a centralized bash script that automatically discovers and runs all 20 test files across the 5 test suites in the monorepo. It automatically resolves the correct Python environment.
 
 **Usage (from Git Bash or WSL):**
+
 ```bash
 # Run all test suites
 bash scripts/run_all_tests.sh
@@ -445,10 +284,11 @@ bash scripts/run_all_tests.sh --failfast
 
 **Q: Will the changes I make in the repo analyzer (`services/repo-scanner/analyzer`) or the agent (`services/repo-scanner/agent`) automatically be included in the sandbox?**
 
-**A: Yes, but you must rebuild the Docker image!** 
-Whenever you modify python files in `services/repo-scanner`, those changes are copied into the sandbox image *during the Docker build process*. 
+**A: Yes, but you must rebuild the Docker image!**
+Whenever you modify python files in `services/repo-scanner`, those changes are copied into the sandbox image *during the Docker build process*.
 
 Run this from the project root to bake your new code into the image:
+
 ```powershell
 cd C:\Users\KIIT0001\AgentCloud
 docker build -f Dockerfile.sandbox -t agentcloud-analyzer-sandbox .

@@ -1,290 +1,291 @@
-from fastapi import BackgroundTasks, FastAPI, HTTPException
-from fastapi.responses import RedirectResponse
-from pydantic import BaseModel
+import asyncio
+import hmac
+import logging
 import secrets
 import sys
+import uuid
 from pathlib import Path
+from urllib.parse import urlencode
 
-# Add services to sys.path to import workspace, analyzer, and sandbox modules.
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, RedirectResponse
+from pydantic import BaseModel
+
+# Add services/repo-scanner to sys.path so the remediation agent package can be imported.
 repo_scanner_path = Path(__file__).resolve().parents[2] / "services" / "repo-scanner"
 if str(repo_scanner_path) not in sys.path:
     sys.path.insert(0, str(repo_scanner_path))
 
-docker_tester_src = Path(__file__).resolve().parents[2] / "services" / "docker-tester" / "src"
-if str(docker_tester_src) not in sys.path:
-    sys.path.insert(0, str(docker_tester_src))
-
-from workspace.manager import WorkspaceManager
-from analyzer.repository_analyzer import RepositoryAnalyzer
-from github_clone import clone_private_repo
-
 from config import settings
-from sandbox_cloner import SandboxedRepositoryAnalyzer
+from logging_config import configure_logging
+from dependencies import get_database, get_docker_tester, get_session_store
+from docker_tester_client import DockerTesterClient, DockerTesterError
 from github_auth import (
+    GitHubError,
+    exchange_oauth_code,
+    format_repository,
+    get_authenticated_user,
+    get_installation_repositories,
+    get_installation_repository,
     get_installation_token,
-    get_installation_repositories
+    get_user_installation_ids,
 )
-from deployment import DeploymentOrchestrator, DeploymentStore
-from deployment_services import AgentCloudDeploymentServices
+from rate_limit import rate_limited
+from sandbox_cloner import SandboxedRepositoryAnalyzer
+from session_auth import bearer_token, get_current_session
+from stores import SessionRecord
+from deployment_routes import router as deployment_router
 from sandbox_routes import router as sandbox_router
+try:
+    from apps.backend.routers.auth_routes import router as auth_router
+    from apps.backend.routers.project_routes import router as project_router
+    from apps.backend.routers.repository_routes import router as repository_router
+    from apps.backend.routers.user_routes import router as user_router
+except ImportError:
+    from routers.auth_routes import router as auth_router
+    from routers.project_routes import router as project_router
+    from routers.repository_routes import router as repository_router
+    from routers.user_routes import router as user_router
+
 from remediation_routes import router as remediation_router
 
+configure_logging(settings.LOG_LEVEL)
+logger = logging.getLogger("agentcloud.backend.main")
+
+STATE_COOKIE = "agentcloud_oauth_state"
 
 app = FastAPI(title="AgentCloud Backend")
+app.include_router(deployment_router)
 app.include_router(sandbox_router)
+app.include_router(auth_router)
+app.include_router(user_router)
+app.include_router(project_router)
+app.include_router(repository_router)
 app.include_router(remediation_router)
 
-github_sessions = {}
-deployment_store = DeploymentStore()
+
+@app.exception_handler(Exception)
+async def unhandled_error(request: Request, exc: Exception):
+    """Generic message to clients; details only in server logs."""
+    request_id = uuid.uuid4().hex[:12]
+    logger.exception("unhandled error", extra={"request_id": request_id, "path": request.url.path})
+    return JSONResponse(status_code=500, content={"detail": "Internal server error", "request_id": request_id})
+
+
+# ---------------------------------------------------------------------------
+# Health
+# ---------------------------------------------------------------------------
 
 @app.get("/")
 def root():
+    return {"service": "AgentCloud Backend", "status": "running"}
 
-    return {
-        "service": "AgentCloud Backend",
-        "status": "running"
-    }
+
+@app.get("/healthz")
+def healthz():
+    return {"status": "ok"}
+
+
+@app.get("/readyz")
+def readyz():
+    checks: dict[str, str] = {}
+    try:
+        get_database().ping()
+        checks["database"] = "ok"
+    except Exception:
+        checks["database"] = "unavailable"
+    try:
+        import redis
+
+        redis.Redis.from_url(settings.REDIS_URL, socket_connect_timeout=1, socket_timeout=1).ping()
+        checks["redis"] = "ok"
+    except Exception:
+        checks["redis"] = "unavailable"
+    try:
+        get_docker_tester().ready()
+        checks["docker_tester"] = "ok"
+    except Exception:
+        checks["docker_tester"] = "unavailable"
+    ok = all(v == "ok" for v in checks.values())
+    return JSONResponse(status_code=200 if ok else 503, content={"status": "ready" if ok else "degraded", "checks": checks})
+
+
+# ---------------------------------------------------------------------------
+# GitHub connection (App installation + user authorization)
+# ---------------------------------------------------------------------------
+
+def _frontend_redirect(**params: str) -> RedirectResponse:
+    response = RedirectResponse(url=f"{settings.FRONTEND_URL}?{urlencode(params)}", status_code=302)
+    response.delete_cookie(STATE_COOKIE)
+    return response
+
+
+def _with_state_cookie(url: str, state: str) -> RedirectResponse:
+    response = RedirectResponse(url=url, status_code=302)
+    response.set_cookie(
+        STATE_COOKIE, state, max_age=600, httponly=True, samesite="lax", secure=settings.COOKIE_SECURE
+    )
+    return response
+
+
+@app.get("/github/install")
+def github_install():
+    """Start the install flow with a CSRF state the callback must echo back."""
+    if not settings.GITHUB_APP_INSTALL_URL:
+        raise HTTPException(status_code=503, detail="GITHUB_APP_INSTALL_URL / GITHUB_APP_NAME not configured")
+    state = secrets.token_urlsafe(24)
+    return _with_state_cookie(f"{settings.GITHUB_APP_INSTALL_URL}?{urlencode({'state': state})}", state)
+
+
+@app.get("/github/login")
+def github_login():
+    """For users whose account already has the app installed: plain OAuth sign-in."""
+    if not settings.oauth_enabled:
+        raise HTTPException(status_code=503, detail="GitHub OAuth is not configured")
+    state = secrets.token_urlsafe(24)
+    query = urlencode({
+        "client_id": settings.GITHUB_CLIENT_ID,
+        "redirect_uri": f"{settings.BACKEND_URL}/github/callback",
+        "state": state,
+    })
+    return _with_state_cookie(f"{settings.GITHUB_WEB_URL}/login/oauth/authorize?{query}", state)
+
+
+def _state_ok(request: Request, state: str | None, required: bool) -> bool:
+    expected = request.cookies.get(STATE_COOKIE)
+    if not state or not expected:
+        return not required
+    return hmac.compare_digest(state, expected)
 
 
 @app.get("/github/setup")
-async def github_setup(installation_id: int,setup_action: str | None = None):
+@app.get("/github/callback")
+async def github_setup(
+    request: Request,
+    installation_id: int | None = None,
+    setup_action: str | None = None,
+    code: str | None = None,
+    state: str | None = None,
+    sessions=Depends(get_session_store),
+):
+    """GitHub redirects here after installing the app (setup URL) or authorizing it (callback URL).
 
+    With OAuth configured we exchange ``code`` for a user token and only create a session if
+    that user can access the installation (``GET /user/installations``). Without OAuth (local
+    development only) we fall back to checking that the installation belongs to this app.
+    """
     try:
+        if settings.oauth_enabled:
+            if not _state_ok(request, state, required=True):
+                logger.warning("github setup rejected: bad state")
+                return _frontend_redirect(github_connected="false", reason="state_mismatch")
+            if not code:
+                return _frontend_redirect(github_connected="false", reason="missing_code")
+            user_token = await exchange_oauth_code(code)
+            user = await get_authenticated_user(user_token)
+            accessible = await get_user_installation_ids(user_token)
+            if installation_id is None:
+                if not accessible:
+                    return _frontend_redirect(github_connected="false", reason="app_not_installed")
+                installation_id = min(accessible)
+            elif installation_id not in accessible:
+                logger.warning("github setup rejected: installation not accessible", extra={"github_user_id": user.get("id")})
+                return _frontend_redirect(github_connected="false", reason="installation_not_accessible")
+            await get_installation_token(installation_id)
+            login_code, _ = sessions.create(installation_id, int(user["id"]), user.get("login"))
+        else:
+            if settings.is_production:
+                logger.error("github setup refused: OAuth must be configured in production")
+                return _frontend_redirect(github_connected="false", reason="oauth_not_configured")
+            if installation_id is None or not _state_ok(request, state, required=False):
+                return _frontend_redirect(github_connected="false", reason="invalid_request")
+            # Verify the installation belongs to our GitHub App by minting a token for it.
+            await get_installation_token(installation_id)
+            login_code, _ = sessions.create(installation_id)
 
-        # Verify that this installation actually
-        # belongs to our GitHub App by attempting
-        # to generate an installation token.
+        # The URL carries a single-use, 2-minute login code, never the session token itself.
+        return _frontend_redirect(github_connected="true", login_code=login_code)
+    except Exception:
+        logger.exception("GitHub setup error")
+        return _frontend_redirect(github_connected="false", reason="github_error")
 
-        await get_installation_token(
-            installation_id
-        )
 
-        # Generate a temporary AgentCloud session ID.
+class LoginCodeExchange(BaseModel):
+    login_code: str
 
-        session_id = secrets.token_urlsafe(32)
 
-        github_sessions[session_id] = {
-            "installation_id": installation_id
-        }
+@app.post("/auth/session")
+def create_session(body: LoginCodeExchange, sessions=Depends(get_session_store)):
+    redeemed = sessions.redeem_login_code(body.login_code)
+    if redeemed is None:
+        raise HTTPException(status_code=401, detail="Invalid or expired login code")
+    token, record = redeemed
+    return {
+        "session_token": token,
+        "token_type": "bearer",
+        "expires_at": record.expires_at,
+        "github_login": record.github_login,
+        "installation_id": record.installation_id,
+    }
 
-        # Redirect user back to Streamlit.
 
-        redirect_url = (
-            f"{settings.FRONTEND_URL}"
-            f"?github_connected=true"
-            f"&session_id={session_id}"
-        )
+@app.get("/auth/me")
+def whoami(session: SessionRecord = Depends(get_current_session)):
+    return {
+        "github_login": session.github_login,
+        "installation_id": session.installation_id,
+        "expires_at": session.expires_at,
+        "verified_user": session.github_user_id is not None,
+    }
 
-        return RedirectResponse(
-            url=redirect_url,
-            status_code=302
-        )
 
-    except Exception as e:
-
-        print(
-            f"GitHub setup error: {e}"
-        )
-
-        error_url = (
-            f"{settings.FRONTEND_URL}"
-            f"?github_connected=false"
-        )
-
-        return RedirectResponse(
-            url=error_url,
-            status_code=302
-        )
+@app.post("/auth/logout", status_code=204)
+def logout(token: str = Depends(bearer_token), sessions=Depends(get_session_store)):
+    sessions.revoke(token)
 
 
 @app.get("/github/repositories")
-async def github_repositories(
-    session_id: str
-):
-
-    session = github_sessions.get(
-        session_id
-    )
-
-    if not session:
-
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid or expired GitHub session"
-        )
-
-    installation_id = session[
-        "installation_id"
-    ]
-
+async def github_repositories(session: SessionRecord = Depends(get_current_session)):
     try:
-
-        repositories = (
-            await get_installation_repositories(
-                installation_id
-            )
-        )
-
-        formatted_repositories = []
-
-        for repo in repositories:
-
-            formatted_repositories.append({
-                "id": repo["id"],
-                "name": repo["name"],
-                "full_name": repo["full_name"],
-                "private": repo["private"],
-                "html_url": repo["html_url"],
-                "clone_url": repo["clone_url"],
-                "default_branch": repo.get(
-                    "default_branch"
-                )
-            })
-
-        return {
-            "repositories":
-                formatted_repositories
-        }
-
-    except Exception as e:
-
-        print(f"Repository discovery error: {e}")
-        import traceback
-        traceback.print_exc()
-
-        raise HTTPException(
-            status_code=500,
-            detail=f"Unable to retrieve GitHub repositories: {str(e)}"
-        )
+        repositories = await get_installation_repositories(session.installation_id)
+    except Exception:
+        logger.exception("Repository discovery error")
+        raise HTTPException(status_code=502, detail="Unable to retrieve GitHub repositories")
+    return {"repositories": [format_repository(repo) for repo in repositories]}
 
 
 @app.get("/github/token")
-async def github_token(
-    session_id: str
-):
-
-    session = github_sessions.get(
-        session_id
-    )
-
-    if not session:
-
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid GitHub session"
-        )
-
-    installation_id = session[
-        "installation_id"
-    ]
-
+async def github_token(session: SessionRecord = Depends(get_current_session)):
     try:
-
-        token_data = (
-            await get_installation_token(
-                installation_id
-            )
-        )
-
-        return {
-            "expires_at":
-                token_data["expires_at"],
-            "token_generated": True
-        }
-
-    except Exception as e:
-
-        print(
-            f"Token generation error: {e}"
-        )
-
-        raise HTTPException(
-            status_code=500,
-            detail="Unable to generate GitHub token"
-        )
+        token_data = await get_installation_token(session.installation_id)
+    except Exception:
+        logger.exception("Token generation error")
+        raise HTTPException(status_code=502, detail="Unable to generate GitHub token")
+    return {"expires_at": token_data["expires_at"], "token_generated": True}
 
 
 class AnalyzeRequest(BaseModel):
-    session_id: str
     repository_id: int
 
 
-class DeploymentRequest(BaseModel):
-    session_id: str
-    repository_id: int
-
-
-async def run_deployment(deployment_id: str, access_token: str) -> None:
-    """Background entrypoint, kept small so Celery can replace it later."""
-    services = AgentCloudDeploymentServices(access_token, settings.DOCKER_TESTER_URL)
-    await DeploymentOrchestrator(deployment_store, services).run(deployment_id)
-
-
-@app.post("/deployments", status_code=202)
-async def create_deployment(request: DeploymentRequest, background_tasks: BackgroundTasks):
-    session = github_sessions.get(request.session_id)
-    if not session:
-        raise HTTPException(status_code=401, detail="Invalid GitHub session")
+@app.post("/github/analyze", dependencies=[Depends(rate_limited("analyze", lambda: settings.RATE_LIMIT_DEPLOYMENTS_PER_HOUR))])
+async def analyze_repository(
+    request: AnalyzeRequest,
+    session: SessionRecord = Depends(get_current_session),
+    client: DockerTesterClient = Depends(get_docker_tester),
+):
+    try:
+        repo = await get_installation_repository(session.installation_id, request.repository_id)
+    except GitHubError:
+        logger.exception("Analysis error")
+        raise HTTPException(status_code=502, detail="Unable to reach GitHub")
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found in this installation")
 
     try:
-        repositories = await get_installation_repositories(session["installation_id"])
-        repository = next((repo for repo in repositories if repo["id"] == request.repository_id), None)
-        if not repository:
-            raise HTTPException(status_code=404, detail="Repository not found in this installation")
-        token_data = await get_installation_token(session["installation_id"])
-        deployment = deployment_store.create(repository)
-        background_tasks.add_task(run_deployment, deployment.id, token_data["token"])
-        return deployment.to_dict()
-    except HTTPException:
-        raise
-    except Exception as exc:
-        print(f"Deployment request error: {exc}")
-        raise HTTPException(status_code=500, detail="Unable to start deployment") from exc
-
-
-@app.get("/deployments/{deployment_id}")
-async def get_deployment(deployment_id: str):
-    deployment = deployment_store.get(deployment_id)
-    if not deployment:
-        raise HTTPException(status_code=404, detail="Deployment not found")
-    return deployment.to_dict()
-
-
-@app.post("/github/analyze")
-async def analyze_repository(request: AnalyzeRequest):
-    session = github_sessions.get(request.session_id)
-    if not session:
-        raise HTTPException(status_code=401, detail="Invalid GitHub session")
-
-    installation_id = session["installation_id"]
-
-    try:
-        # Get repos to find the clone url
-        repositories = await get_installation_repositories(installation_id)
-        repo_to_analyze = next((r for r in repositories if r["id"] == request.repository_id), None)
-
-        if not repo_to_analyze:
-            raise HTTPException(status_code=404, detail="Repository not found in this installation")
-
-        clone_url = repo_to_analyze["clone_url"]
-
-        # Get token to clone
-        token_data = await get_installation_token(installation_id)
-        access_token = token_data["token"]
-
-        try:
-            # Use SandboxedRepositoryAnalyzer instead of host-side cloning
-            analyzer = SandboxedRepositoryAnalyzer(clone_url, access_token)
-            analysis_result = analyzer.analyze()
-
-            return analysis_result
-
-        except Exception as e:
-            print(f"Analysis error: {e}")
-            raise HTTPException(status_code=500, detail="Failed to analyze repository")
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        print(f"Analysis error: {e}")
+        token = (await get_installation_token(session.installation_id))["token"]
+        analyzer = SandboxedRepositoryAnalyzer(client, repo["full_name"], repo["clone_url"], token, repo.get("default_branch"))
+        return await asyncio.to_thread(analyzer.analyze)
+    except (DockerTesterError, GitHubError):
+        logger.exception("Analysis error")
         raise HTTPException(status_code=500, detail="Failed to analyze repository")

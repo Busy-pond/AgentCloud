@@ -1,0 +1,197 @@
+# AgentCloud — production stack for a single Linux VM.
+#   docker compose -f docker-compose.prod.yml up -d
+# See infrastructure/deployment/README.md for the full runbook (DNS, GitHub App, backups).
+#
+# Only ports 80/443 are published. Platform:  https://${PLATFORM_DOMAIN}/ (frontend) and /api (backend)
+# Apps:      https://<slug>.${APPS_DOMAIN}
+#
+# DATABASE_URL is never hardcoded here — config.py assembles it from
+# POSTGRES_HOST/PORT/USER/PASSWORD/DB to avoid triggering GitHub secret scanning.
+
+name: agentcloud
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+
+x-python-env: &python-env
+  env_file:
+    - path: .env
+      required: false
+  restart: unless-stopped
+  <<: *logging
+
+x-backend-env: &backend-env
+  ENVIRONMENT: production
+  # Individual POSTGRES_* vars — config.py assembles DATABASE_URL at runtime.
+  # This avoids a postgresql://user:password@host/db URI in a committed file.
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_USER: ${POSTGRES_USER:-agentcloud}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+  POSTGRES_DB: ${POSTGRES_DB:-agentcloud}
+  REDIS_URL: redis://redis:6379/0
+  DOCKER_TESTER_URL: http://docker-tester:9999
+  BACKEND_URL: https://${PLATFORM_DOMAIN}/api
+  FRONTEND_URL: https://${PLATFORM_DOMAIN}
+
+services:
+  sandbox-image:
+    build:
+      context: .
+      dockerfile: Dockerfile.sandbox
+    image: ${SANDBOX_IMAGE:-agentcloud-analyzer-sandbox:latest}
+    command: ["true"]
+    restart: "no"
+
+  sandbox-root:
+    image: alpine:3.20
+    command: ["sh", "-c", "mkdir -p /var/lib/agentcloud/sandboxes && chown 10001:10001 /var/lib/agentcloud/sandboxes && chmod 0750 /var/lib/agentcloud/sandboxes"]
+    volumes:
+      - /var/lib/agentcloud:/var/lib/agentcloud
+    restart: "no"
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-agentcloud}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-agentcloud}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-agentcloud} -d ${POSTGRES_DB:-agentcloud}"]
+      interval: 10s
+      timeout: 3s
+      retries: 30
+    networks: [platform]
+    restart: unless-stopped
+    <<: *logging
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 30
+    networks: [platform]
+    restart: unless-stopped
+    <<: *logging
+
+  docker-tester:
+    <<: *python-env
+    image: ${IMAGE_PREFIX:-agentcloud}/docker-tester:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: infrastructure/docker/docker-tester.Dockerfile
+    environment:
+      SANDBOX_WORKSPACE_ROOT: /var/lib/agentcloud/sandboxes
+      APPS_NETWORK: agentcloud-apps
+      APPS_SCHEME: https
+      APPS_ENTRYPOINT: websecure
+      APPS_CERT_RESOLVER: le
+      APPS_PUBLIC_PORT: ""
+    group_add:
+      - "${DOCKER_GID:?set DOCKER_GID (stat -c %g /var/run/docker.sock)}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - sandboxes:/var/lib/agentcloud/sandboxes
+    depends_on:
+      sandbox-image: {condition: service_completed_successfully}
+      sandbox-root: {condition: service_completed_successfully}
+    networks: [platform]
+
+  backend:
+    <<: *python-env
+    image: ${IMAGE_PREFIX:-agentcloud}/backend:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: infrastructure/docker/backend.Dockerfile
+    environment: *backend-env
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      docker-tester: {condition: service_healthy}
+    networks: [platform]
+
+  worker:
+    <<: *python-env
+    image: ${IMAGE_PREFIX:-agentcloud}/backend:${IMAGE_TAG:-latest}
+    command: ["celery", "-A", "worker.celery_app", "worker", "--beat", "--loglevel=INFO", "--concurrency=2"]
+    environment: *backend-env
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A worker.celery_app inspect ping -d celery@$$HOSTNAME --timeout 5 | grep -q pong"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+    depends_on:
+      backend: {condition: service_healthy}
+    networks: [platform]
+
+  frontend:
+    <<: *python-env
+    image: ${IMAGE_PREFIX:-agentcloud}/frontend:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: infrastructure/docker/frontend.Dockerfile
+    environment:
+      BACKEND_URL: http://backend:8000
+      PUBLIC_BACKEND_URL: https://${PLATFORM_DOMAIN}/api
+    depends_on:
+      backend: {condition: service_healthy}
+    networks: [platform]
+
+  traefik:
+    image: traefik:v3.1
+    command:
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.websecure.address=:443
+      - --certificatesresolvers.le.acme.email=${ACME_EMAIL:?set ACME_EMAIL}
+      - --certificatesresolvers.le.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.le.acme.httpchallenge=true
+      - --certificatesresolvers.le.acme.httpchallenge.entrypoint=web
+      - --providers.file.filename=/etc/traefik/platform.yml
+      - --providers.http.endpoint=http://docker-tester:9999/traefik/dynamic?token=${TRAEFIK_PROVIDER_TOKEN:?set TRAEFIK_PROVIDER_TOKEN}
+      - --providers.http.pollInterval=5s
+      - --log.level=INFO
+      - --accesslog=true
+    environment:
+      PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:?set PLATFORM_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infrastructure/traefik/platform.yml:/etc/traefik/platform.yml:ro
+      - letsencrypt:/letsencrypt
+    depends_on:
+      docker-tester: {condition: service_healthy}
+    networks: [platform, agentcloud-apps]
+    restart: unless-stopped
+    <<: *logging
+
+networks:
+  platform: {}
+  agentcloud-apps:
+    name: agentcloud-apps
+
+volumes:
+  pgdata: {}
+  redisdata: {}
+  letsencrypt: {}
+  # Named, but bound to the fixed host path: sandboxes bind-mount sub-directories of it by
+  # host path, so the path must be identical inside docker-tester and on the host.
+  sandboxes:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /var/lib/agentcloud/sandboxes

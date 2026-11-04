@@ -1,4 +1,6 @@
-streamlit>=1.30.0
+streamlit==1.64.0
 plotly>=5.18.0
-requests>=2.31.0
-pandas>=2.0.0
+requests==2.34.2
+pandas==3.0.6
+httpx==0.28.1
+PyJWT[crypto]==2.14.0

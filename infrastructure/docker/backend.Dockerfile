@@ -1,0 +1,27 @@
+# AgentCloud backend API. The same image runs the Celery worker with a different command.
+# Build context: repo root.  docker build -f infrastructure/docker/backend.Dockerfile .
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /app
+COPY apps/backend/requirements.txt apps/backend/requirements.txt
+RUN pip install -r apps/backend/requirements.txt
+
+# Keep the monorepo layout so the sys.path bootstrapping (parents[2] / "services" / ...) works.
+COPY apps/backend apps/backend
+COPY services/repo-scanner/agent services/repo-scanner/agent
+
+RUN useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin agentcloud
+USER 10001:10001
+WORKDIR /app/apps/backend
+
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"
+
+# Migrations run on start so a fresh database is usable immediately.
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips '*'"]

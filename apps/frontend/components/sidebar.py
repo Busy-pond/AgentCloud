@@ -7,6 +7,7 @@ PAGES = [
     ("overview", "⌂", "Overview"),
     ("github_auth", "◈", "GitHub Authentication"),
     ("repository", "▣", "Repository"),
+    ("deployments", "🚀", "Deployments"),
     ("sandbox", "🛡", "Sandbox"),
     ("agent_execution", "🤖", "Agent Execution"),
     ("testing", "🧪", "Testing"),
@@ -39,8 +40,17 @@ def render_sidebar(backend_online: bool = False, sandbox_active: bool = True, gi
         if "current_page" not in st.session_state:
             st.session_state.current_page = "overview"
 
-        page_keys = [p[0] for p in PAGES]
-        page_labels = [f"{p[1]}  {p[2]}" for p in PAGES]
+        # Determine visible pages based on progressive disclosure
+        visible_pages = [PAGES[0], PAGES[1]] # Overview, GitHub Auth
+        
+        if github_connected:
+            visible_pages.append(PAGES[2]) # Repository
+            
+        if st.session_state.get("current_repository"):
+            visible_pages.extend(PAGES[3:]) # Operational pages
+
+        page_keys = [p[0] for p in visible_pages]
+        page_labels = [f"{p[1]}  {p[2]}" for p in visible_pages]
 
         try:
             default_index = page_keys.index(st.session_state.current_page)

@@ -1,4 +1,3 @@
-import os
 import sys
 from pathlib import Path
 from celery import Celery
@@ -18,13 +17,22 @@ celery_app = Celery(
     include=["tasks"]
 )
 
-# Optional configuration
 celery_app.conf.update(
     task_serializer="json",
     accept_content=["json"],
     result_serializer="json",
     timezone="UTC",
     enable_utc=True,
+    # A worker that dies mid-task leaves the message unacknowledged so it is redelivered;
+    # the orchestrator then sees the interrupted state and records it instead of losing it.
+    task_acks_late=True,
+    task_reject_on_worker_lost=True,
+    worker_prefetch_multiplier=1,
+    broker_transport_options={"visibility_timeout": 7200},
+    result_expires=86400,
+    beat_schedule={
+        "reconcile-apps": {"task": "reconcile_apps", "schedule": 600.0},
+    },
 )
 
 if __name__ == "__main__":

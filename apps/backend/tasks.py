@@ -1,84 +1,109 @@
-from celery.utils.log import get_task_logger
-from worker import celery_app
-import time
-from config import settings
+"""Celery tasks. Only IDs cross the queue: deployments are loaded from Postgres and the
+worker mints its own short-lived GitHub installation token when it needs to clone.
+"""
 
-from deployment import DeploymentStore, DeploymentState
-from deployment_services import AgentCloudDeploymentServices
 import asyncio
+import logging
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
-logger = get_task_logger(__name__)
+from celery.signals import worker_process_init, worker_ready
 
-# Note: In a real distributed system, DeploymentStore should be backed by Postgres (Member 3's job).
-# For now, we instantiate it here to allow testing the orchestrator.
-celery_store = DeploymentStore()
+from worker import celery_app
+
+repo_scanner_path = Path(__file__).resolve().parents[2] / "services" / "repo-scanner"
+if str(repo_scanner_path) not in sys.path:
+    sys.path.insert(0, str(repo_scanner_path))
+
+from config import settings
+from deployment import IN_FLIGHT_STATES, WAITING_STATES, DeploymentState
+from logging_config import configure_logging
+
+logger = logging.getLogger("agentcloud.worker.tasks")
+
+# Longer than the broker visibility timeout: by then a lost task would have been redelivered.
+STUCK_AFTER = timedelta(hours=3)
+# Approval / secrets requests that nobody answers would otherwise hold a sandbox forever.
+WAITING_EXPIRES_AFTER = timedelta(hours=24)
+
+
+@worker_process_init.connect
+def _init_logging(**_):
+    configure_logging(settings.LOG_LEVEL)
 
 
 @celery_app.task(bind=True, name="run_deployment_pipeline")
-def run_deployment_pipeline(self, deployment_id: str, repository: dict, access_token: str):
+def run_deployment_pipeline(self, deployment_id: str):
+    """Advance one deployment through the pipeline (resumes after approval/secrets)."""
+    from dependencies import build_orchestrator
+
+    logger.info("pipeline start", extra={"deployment_id": deployment_id})
+    deployment = asyncio.run(build_orchestrator().run(deployment_id))
+    logger.info("pipeline stop", extra={"deployment_id": deployment_id, "state": str(deployment.state)})
+    return {"status": str(deployment.state), "deployment_id": deployment_id}
+
+
+@celery_app.task(name="reconcile_apps")
+def reconcile_apps():
+    """Compare app containers with the database.
+
+    - containers whose deployment no longer exists are removed;
+    - RUNNING deployments whose container vanished go to ERROR;
+    - deployments stuck in a worker stage with no worker behind them (e.g. after a crash and
+      a lost message) are moved to ERROR so the user can redeploy;
+    - deployments waiting for approval/secrets for more than a day release their sandbox.
     """
-    Entry point for the deployment pipeline.
-    This orchestrates the different phases: Scanning, Testing, and Deployment.
-    """
-    logger.info(f"Starting deployment pipeline for deployment_id: {deployment_id}")
-    
-    # Initialize services
-    celery_services = AgentCloudDeploymentServices(access_token, getattr(settings, "DOCKER_TESTER_URL", None))
-    
-    # We must seed the local in-memory store since it's not shared with FastAPI yet.
-    deployment = celery_store.create(repository)
-    celery_store._deployments[deployment_id] = deployment
-    deployment.id = deployment_id
+    from dependencies import get_deployment_store, get_docker_tester, get_session_store
+
+    store = get_deployment_store()
+    client = get_docker_tester()
+    report = {"removed_orphans": [], "marked_error": []}
+
+    apps = {a["slug"]: a for a in client.list_apps() if a.get("slug")}
+    known = {d.slug: d for d in store.list_by_state(set(DeploymentState))}
+
+    for slug in apps:
+        if slug not in known:
+            client.remove_app(slug)
+            report["removed_orphans"].append(slug)
+
+    for deployment in store.list_by_state({DeploymentState.RUNNING}):
+        app = apps.get(deployment.slug)
+        if app is None or app.get("status") not in {"running", "restarting"}:
+            store.transition(deployment.id, DeploymentState.ERROR, error="App container is not running")
+            report["marked_error"].append(deployment.id)
+
+    now = datetime.now(timezone.utc)
+    expiries = [
+        (IN_FLIGHT_STATES, now - STUCK_AFTER, "Pipeline timed out; redeploy to retry"),
+        (WAITING_STATES, now - WAITING_EXPIRES_AFTER, "Waited too long for approval or secrets; redeploy to retry"),
+    ]
+    for states, cutoff, reason in expiries:
+        for deployment in store.list_by_state(set(states)):
+            if deployment.updated_at >= cutoff:
+                continue
+            store.transition(deployment.id, DeploymentState.ERROR, error=reason)
+            report["marked_error"].append(deployment.id)
+            if deployment.sandbox_id:
+                try:
+                    client.delete_workspace(deployment.sandbox_id)
+                    store.update(deployment.id, sandbox_id=None)
+                except Exception:
+                    logger.warning("workspace cleanup failed", extra={"deployment_id": deployment.id})
 
     try:
-        # Phase 3.1: Scanning
-        celery_store.transition(deployment_id, DeploymentState.SCANNING)
-        analysis = asyncio.run(celery_services.scan(repository))
-        celery_store.transition(deployment_id, DeploymentState.CONFIGURATION_READY, analysis=analysis)
+        get_session_store().purge_expired()
+    except Exception:
+        logger.warning("session purge failed")
 
-        # Phase 3.2: Testing
-        celery_store.transition(deployment_id, DeploymentState.TESTING)
-        test_result = asyncio.run(celery_services.test(repository, analysis))
-        
-        sandbox_id = test_result.get("sandbox_id")
-        if sandbox_id:
-            celery_store.transition(deployment_id, DeploymentState.TESTING, sandbox_id=sandbox_id)
-        
-        if not test_result.get("passed", False):
-            reason = test_result.get("error") or "Docker test service reported a failed test run"
-            celery_store.transition(deployment_id, DeploymentState.FAILED, test_result=test_result, error=reason)
-            return {"status": "FAILED", "deployment_id": deployment_id}
-            
-        celery_store.transition(deployment_id, DeploymentState.PASSED, test_result=test_result)
+    logger.info("reconciliation", extra={"report": report})
+    return report
 
-        # Phase 4: Final Deployment Execution
-        celery_store.transition(deployment_id, DeploymentState.DEPLOYING)
-        deployment_result = asyncio.run(celery_services.deploy(repository, analysis))
-        
-        deploy_sandbox_id = deployment_result.get("sandbox_id")
-        if deploy_sandbox_id:
-            celery_store.transition(deployment_id, DeploymentState.DEPLOYING, sandbox_id=deploy_sandbox_id)
-        
-        # Phase 4.2: Runtime Communication wiring (assumed to be handled inside deploy())
-        celery_store.transition(deployment_id, DeploymentState.RUNNING, deployment_result=deployment_result)
 
-    except Exception as exc:
-        logger.error(f"Deployment failed: {exc}", exc_info=True)
-        # Phase 5.1: Write error log and transition safely to ERROR
-        current = celery_store.get(deployment_id)
-        if current and current.state not in {DeploymentState.ERROR, DeploymentState.FAILED, DeploymentState.RUNNING}:
-            celery_store.transition(deployment_id, DeploymentState.ERROR, error=str(exc))
-            
-        # Ensure cleanup is triggered
-        try:
-            current = celery_store.get(deployment_id)
-            if current and current.sandbox_id:
-                asyncio.run(celery_services.cleanup_sandbox(current.sandbox_id))
-        except Exception as cleanup_exc:
-            logger.error(f"Failed to cleanup sandbox resources: {cleanup_exc}")
-            
-    finally:
-        deployment_record = celery_store.get(deployment_id)
-        final_state = deployment_record.state if deployment_record else "UNKNOWN"
-        logger.info(f"Deployment {deployment_id} ended with state: {final_state}")
-        return {"status": final_state, "deployment_id": deployment_id}
+@worker_ready.connect
+def _reconcile_on_start(sender=None, **_):
+    try:
+        sender.app.send_task("reconcile_apps")
+    except Exception:
+        logger.warning("could not schedule start-up reconciliation")

@@ -29,3 +29,7 @@ dist/
 next-env.d.ts
 .turbo/
 
+# Local state
+*.db
+backups/
+ci.env

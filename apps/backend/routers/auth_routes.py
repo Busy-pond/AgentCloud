@@ -1,0 +1,270 @@
+from datetime import timedelta
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+try:
+    from apps.backend.core.dependencies import get_current_user
+    from apps.backend.core.security import create_access_token, decode_access_token, hash_password, verify_password
+    from apps.backend.db.session import get_db
+    from apps.backend.models.user import User
+    from apps.backend.schemas.auth import (
+        ForgotPasswordRequest,
+        PasswordResetResponse,
+        ResetPasswordRequest,
+        TokenResponse,
+        UserLoginRequest,
+        UserRegisterRequest,
+        UserResponse,
+    )
+except ModuleNotFoundError as err:
+    if err.name and (err.name.startswith("apps") or err.name in ("core", "db", "models", "schemas")):
+        from core.dependencies import get_current_user
+        from core.security import create_access_token, decode_access_token, hash_password, verify_password
+        from db.session import get_db
+        from models.user import User
+        from schemas.auth import (
+            ForgotPasswordRequest,
+            PasswordResetResponse,
+            ResetPasswordRequest,
+            TokenResponse,
+            UserLoginRequest,
+            UserRegisterRequest,
+            UserResponse,
+        )
+    else:
+        raise
+
+router = APIRouter(prefix="/api/auth", tags=["Authentication"])
+
+
+@router.post(
+    "/register",
+    response_model=UserResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Register a new user",
+)
+async def register(
+    user_in: UserRegisterRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> User:
+    """
+    Register a new user account.
+
+    - Validates email and username uniqueness (returns 409 Conflict if duplicate)
+    - Hashes password with bcrypt
+    - Persists user to database using AsyncSession
+    - Returns safe user representation (no passwords or credentials exposed)
+    """
+    # Check whether email already exists
+    existing_email = await db.execute(
+        select(User).where(User.email == user_in.email)
+    )
+    if existing_email.scalar_one_or_none() is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A user with this email already exists",
+        )
+
+    # Check whether username already exists
+    existing_username = await db.execute(
+        select(User).where(User.username == user_in.username)
+    )
+    if existing_username.scalar_one_or_none() is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A user with this username already exists",
+        )
+
+    # Hash the password and create a User model instance
+    hashed_password = hash_password(user_in.password)
+    new_user = User(
+        email=str(user_in.email),
+        username=user_in.username,
+        hashed_password=hashed_password,
+    )
+
+    db.add(new_user)
+
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A user with this email or username already exists",
+        )
+
+    await db.refresh(new_user)
+
+    return new_user
+
+
+@router.post(
+    "/login",
+    response_model=TokenResponse,
+    summary="Authenticate and receive access token",
+)
+async def login(
+    credentials: UserLoginRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> TokenResponse:
+    """
+    Authenticate user credentials and issue a JWT access token.
+
+    - Looks up user by email
+    - Verifies password with bcrypt
+    - Rejects invalid credentials with HTTP 401 Unauthorized
+    - Rejects inactive users with HTTP 403 Forbidden
+    - Issues JWT with user UUID in 'sub' claim
+    - Returns token payload {"access_token": "...", "token_type": "bearer"}
+    """
+    result = await db.execute(
+        select(User).where(User.email == credentials.email)
+    )
+    user = result.scalar_one_or_none()
+
+    if (
+        user is None
+        or not user.hashed_password
+        or not verify_password(credentials.password, user.hashed_password)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect email or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User account is inactive",
+        )
+
+    access_token = create_access_token(subject=str(user.id))
+    return TokenResponse(access_token=access_token, token_type="bearer")
+
+
+@router.get(
+    "/me",
+    response_model=UserResponse,
+    summary="Get current authenticated user profile",
+)
+async def get_me(
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> User:
+    """
+    Retrieve profile details of the currently authenticated user.
+
+    - Protected using get_current_user dependency
+    - Returns safe user representation (no hashed_password exposed)
+    """
+    return current_user
+
+
+@router.post(
+    "/forgot-password",
+    response_model=PasswordResetResponse,
+    summary="Request a password recovery reset token",
+)
+async def forgot_password(
+    request: ForgotPasswordRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> PasswordResetResponse:
+    """
+    Initiate the password recovery process.
+    - Locates user by email
+    - If found, issues a secure signed password-reset token (valid for 30 minutes)
+    - Returns the reset URL & token (allowing direct password reset even without SMTP)
+    """
+    result = await db.execute(
+        select(User).where(User.email == request.email)
+    )
+    user = result.scalar_one_or_none()
+
+    if user is None:
+        # Avoid user enumeration while returning clean feedback
+        return PasswordResetResponse(
+            message=f"If an account is associated with {request.email}, password reset instructions have been generated.",
+        )
+
+    # Issue signed token with purpose='password_reset' valid for 30 minutes
+    reset_token = create_access_token(
+        subject=str(user.id),
+        expires_delta=timedelta(minutes=30),
+        extra_claims={"purpose": "password_reset", "email": str(user.email)},
+    )
+    reset_url = f"/reset-password?token={reset_token}"
+
+    return PasswordResetResponse(
+        message=f"Password reset instructions have been generated for {request.email}.",
+        reset_token=reset_token,
+        reset_url=reset_url,
+    )
+
+
+@router.post(
+    "/reset-password",
+    response_model=PasswordResetResponse,
+    summary="Reset password using verified token",
+)
+async def reset_password(
+    request: ResetPasswordRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> PasswordResetResponse:
+    """
+    Validate the reset token and apply the new password.
+    - Decodes and verifies token signature and expiration
+    - Checks that token purpose is 'password_reset'
+    - Hashes new password and updates user record
+    """
+    payload = decode_access_token(request.token)
+    if not payload:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password reset token is invalid or has expired",
+        )
+
+    if payload.get("purpose") != "password_reset":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Token is not authorized for password recovery",
+        )
+
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Malformed token subject",
+        )
+
+    try:
+        user_uuid = UUID(user_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid user ID format in token",
+        )
+
+    result = await db.execute(select(User).where(User.id == user_uuid))
+    user = result.scalar_one_or_none()
+
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User account not found",
+        )
+
+    # Update to new hashed password
+    user.hashed_password = hash_password(request.new_password)
+    await db.commit()
+    await db.refresh(user)
+
+    return PasswordResetResponse(
+        message="Password has been successfully reset. You may now log in with your new password.",
+    )
+

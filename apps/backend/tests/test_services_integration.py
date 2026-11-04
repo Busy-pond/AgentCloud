@@ -1,104 +1,107 @@
+"""AgentCloudDeploymentServices against a mocked docker-tester HTTP API."""
+
 import asyncio
-import os
-import sys
-import unittest
-from pathlib import Path
-from unittest.mock import patch, MagicMock
+import json
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import httpx
+import pytest
+
+from deployment import Deployment
 from deployment_services import AgentCloudDeploymentServices
+from docker_tester_client import DockerTesterClient, DockerTesterError
 
-class TestDeploymentServicesPhases(unittest.TestCase):
-    def setUp(self):
-        # We use a dummy token and URL for integration testing the services
-        self.services = AgentCloudDeploymentServices(
-            access_token="fake_token_for_test",
-            docker_tester_url="http://localhost:9999"
-        )
-        self.repository = {
-            "name": "test-repo",
-            "clone_url": "https://github.com/agentcloud/test-repo.git"
-        }
 
-    @patch("deployment_services.clone_private_repo")
-    @patch("deployment_services.RepositoryAnalyzer")
-    def test_phase1_scanning(self, MockAnalyzer, mock_clone):
-        """Integration test for Phase 1: Repository Scanning"""
-        # Set up mocks for clone and analysis
-        mock_clone.return_value = Path("/tmp/mock-repo")
-        
-        mock_analyzer_instance = MagicMock()
-        mock_analyzer_instance.analyze.return_value.model_dump.return_value = {
-            "framework": "fastapi",
-            "has_dockerfile": True
-        }
-        MockAnalyzer.return_value = mock_analyzer_instance
+class Recorder:
+    def __init__(self, responses):
+        self.responses = responses
+        self.requests: list[httpx.Request] = []
 
-        # Run Phase 1
-        analysis = asyncio.run(self.services.scan(self.repository))
-        
-        # Verify Phase 1 succeeded and returned expected structure
-        self.assertEqual(analysis["framework"], "fastapi")
-        self.assertTrue(analysis["has_dockerfile"])
-        mock_clone.assert_called_once()
-        MockAnalyzer.assert_called_once_with(Path("/tmp/mock-repo"))
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        key = f"{request.method} {request.url.path}"
+        status, body = self.responses.get(key, (404, {"detail": "not mocked"}))
+        return httpx.Response(status, json=body)
 
-    @patch("deployment_services.urlopen")
-    def test_phase2_testing(self, mock_urlopen):
-        """Integration test for Phase 2: Docker Tester execution"""
-        import json
-        
-        # Mock the HTTP response from the Docker Tester service
-        mock_response = MagicMock()
-        mock_response.read.return_value = json.dumps({"passed": True, "logs": "All tests passed"}).encode()
-        
-        # Context manager support for urlopen
-        mock_urlopen.return_value.__enter__.return_value = mock_response
-        
-        analysis = {"framework": "fastapi", "has_dockerfile": True}
 
-        # Run Phase 2
-        test_result = asyncio.run(self.services.test(self.repository, analysis))
-        
-        # Verify Phase 2 succeeded
-        self.assertTrue(test_result["passed"])
-        self.assertEqual(test_result["logs"], "All tests passed")
-        mock_urlopen.assert_called_once()
-        
-        # Verify it hit the right endpoint
-        request_obj = mock_urlopen.call_args[0][0]
-        self.assertEqual(request_obj.full_url, "http://localhost:9999/test")
-        self.assertEqual(request_obj.method, "POST")
+def make_services(responses, token="svc-token"):
+    recorder = Recorder(responses)
+    client = DockerTesterClient("http://docker-tester:9999", token, transport=httpx.MockTransport(recorder))
 
-    @patch("deployment_services.urlopen")
-    def test_phase3_deployment(self, mock_urlopen):
-        """Integration test for Phase 3: Deployment execution"""
-        import json
-        
-        # Mock the HTTP response from the Docker Tester service for the deployment endpoint
-        mock_response = MagicMock()
-        mock_response.read.return_value = json.dumps({
-            "status": "running",
-            "url": "http://sandbox.agentcloud.test",
-            "container_id": "test-container-123"
-        }).encode()
-        
-        mock_urlopen.return_value.__enter__.return_value = mock_response
-        
-        analysis = {"framework": "fastapi", "has_dockerfile": True}
+    async def token_provider(installation_id):
+        assert installation_id == 7
+        return "ghs_installationtoken123"
 
-        # Run Phase 3
-        deploy_result = asyncio.run(self.services.deploy(self.repository, analysis))
-        
-        # Verify Phase 3 succeeded
-        self.assertEqual(deploy_result["status"], "running")
-        self.assertEqual(deploy_result["url"], "http://sandbox.agentcloud.test")
-        mock_urlopen.assert_called_once()
-        
-        # Verify it hit the deploy endpoint
-        request_obj = mock_urlopen.call_args[0][0]
-        self.assertEqual(request_obj.full_url, "http://localhost:9999/deploy")
-        self.assertEqual(request_obj.method, "POST")
+    return AgentCloudDeploymentServices(client, token_provider, require_llm=False), recorder
 
-if __name__ == "__main__":
-    unittest.main()
+
+def deployment(**kw):
+    base = dict(
+        id="d1", repository={"name": "demo", "full_name": "o/demo", "clone_url": "https://github.com/o/demo.git", "default_branch": "main"},
+        installation_id=7, slug="demo-abc123", sandbox_id="sbx-1", commit_sha="0123456789abcdef",
+        primary_component={"context": "api", "dockerfile": "Dockerfile", "port": 8000, "exposed_ports": [8000]},
+        build_result={"image": "agentcloud/app-d1:0123456789ab"},
+    )
+    base.update(kw)
+    return Deployment(**base)
+
+
+def test_clone_sends_token_in_body_only_and_authenticates():
+    services, rec = make_services({"POST /workspaces": (201, {"sandbox_id": "sbx-9", "commit_sha": "abc"})})
+    result = asyncio.run(services.clone(deployment(sandbox_id=None)))
+    assert result == {"sandbox_id": "sbx-9", "commit_sha": "abc"}
+    req = rec.requests[0]
+    assert req.headers["authorization"] == "Bearer svc-token"
+    body = json.loads(req.content)
+    assert body["clone_url"] == "https://github.com/o/demo.git"  # never tokenized
+    assert body["github_token"] == "ghs_installationtoken123"
+    assert "ghs_" not in str(req.url)
+
+
+def test_scan_runs_analyzer_in_workspace():
+    services, rec = make_services({"POST /workspaces/sbx-1/analyze": (200, {"repository_name": "demo"})})
+    assert asyncio.run(services.scan(deployment()))["repository_name"] == "demo"
+
+
+def test_build_uses_primary_component():
+    services, rec = make_services({"POST /workspaces/sbx-1/build": (200, {"success": True, "image": "x"})})
+    asyncio.run(services.build(deployment()))
+    body = json.loads(rec.requests[0].content)
+    assert body == {"deployment_id": "d1", "commit_sha": "0123456789ab", "context": "api", "dockerfile": "Dockerfile"}
+
+
+def test_test_and_deploy_payloads_carry_env_and_detected_port():
+    services, rec = make_services({
+        "POST /test": (200, {"passed": True, "port": 8080}),
+        "POST /deploy": (200, {"url": "http://demo-abc123.localhost", "container_id": "c"}),
+    })
+    d = deployment()
+    assert asyncio.run(services.test(d, {"API_KEY": "v"}))["passed"]
+    d.test_result = {"port": 8080}
+    asyncio.run(services.deploy(d, {"API_KEY": "v"}))
+    test_body = json.loads(rec.requests[0].content)
+    deploy_body = json.loads(rec.requests[1].content)
+    assert rec.requests[0].url.path == "/test"
+    assert test_body["image"] == "agentcloud/app-d1:0123456789ab"
+    assert test_body["env"] == {"API_KEY": "v"}
+    assert deploy_body["port"] == 8080
+    assert deploy_body["slug"] == "demo-abc123"
+
+
+def test_cleanup_tolerates_already_deleted_workspace():
+    services, _ = make_services({"DELETE /workspaces/sbx-1": (404, {"detail": "gone"})})
+    asyncio.run(services.cleanup(deployment()))
+
+
+def test_errors_surface_as_docker_tester_error():
+    services, _ = make_services({"POST /workspaces/sbx-1/analyze": (500, {"detail": "boom"})})
+    with pytest.raises(DockerTesterError):
+        asyncio.run(services.scan(deployment()))
+
+
+def test_remediate_requires_llm_when_configured(monkeypatch):
+    services, _ = make_services({})
+    services.require_llm = True
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
+        asyncio.run(services.remediate(deployment(), [{"id": "X", "resolution": {"agent_allowed": True}}], {}))

@@ -25,10 +25,107 @@ from .models import (
 
 logger = logging.getLogger("agentcloud.agent.remediation")
 
+
+# ---------------------------------------------------------------------------
+# Gemini tool declarations (google-genai SDK style)
+# ---------------------------------------------------------------------------
+
+def _build_tools() -> "list | None":
+    """Build the tool list using the new google-genai types. Returns None if SDK not available."""
+    if not GENAI_AVAILABLE:
+        return None
+    Schema = genai_types.Schema
+    Type = genai_types.Type
+    FunctionDeclaration = genai_types.FunctionDeclaration
+    Tool = genai_types.Tool
+
+    def obj(*props: tuple[str, str, str]) -> Schema:
+        """Helper: create an OBJECT schema with named (name, type, description) properties."""
+        return Schema(
+            type=Type.OBJECT,
+            properties={name: Schema(type=getattr(Type, typ), description=desc)
+                         for name, typ, desc in props}
+        )
+
+    return [
+        Tool(function_declarations=[
+            FunctionDeclaration(
+                name="list_files",
+                description="List directory entries inside /workspace/repository. Returns a flat list of relative paths.",
+                parameters=obj(("path", "STRING", "Relative path inside the workspace to list. Defaults to '.'")),
+            ),
+            FunctionDeclaration(
+                name="read_file",
+                description="Read the content of a file inside the sandbox workspace.",
+                parameters=obj(
+                    ("path", "STRING", "Relative path to the file inside the workspace."),
+                    ("max_lines", "INTEGER", "Maximum number of lines to read. Default 500."),
+                ),
+            ),
+            FunctionDeclaration(
+                name="search_files",
+                description="Search for a regex pattern across files in the workspace.",
+                parameters=obj(
+                    ("pattern", "STRING", "Regex pattern to search for."),
+                    ("file_pattern", "STRING", "Glob file pattern to restrict search. Default '*'."),
+                ),
+            ),
+            FunctionDeclaration(
+                name="write_file",
+                description="Create or overwrite a file inside the sandbox workspace.",
+                parameters=obj(
+                    ("path", "STRING", "Relative path of the file to write."),
+                    ("content", "STRING", "Full content to write into the file."),
+                ),
+            ),
+            FunctionDeclaration(
+                name="modify_file",
+                description="Replace the first occurrence of a target string with a replacement string in a file.",
+                parameters=obj(
+                    ("path", "STRING", "Relative path to the file."),
+                    ("target", "STRING", "Exact string to find and replace."),
+                    ("replacement", "STRING", "String to replace the target with."),
+                ),
+            ),
+            FunctionDeclaration(
+                name="delete_file",
+                description="Delete a file from the sandbox workspace.",
+                parameters=obj(("path", "STRING", "Relative path of the file to delete.")),
+            ),
+            FunctionDeclaration(
+                name="run_command",
+                description=(
+                    "Run ONE command in the repository directory. No shell operators (; | & > $). "
+                    "Allowed binaries: ls, cat, grep, find, python, python3, node, npm, pip, git. "
+                    "The sandbox has no network access."
+                ),
+                parameters=obj(
+                    ("command", "STRING", "Command line to execute, e.g. 'python -m compileall app'."),
+                    ("timeout", "INTEGER", "Timeout in seconds. Default 60."),
+                ),
+            ),
+            FunctionDeclaration(
+                name="git_diff",
+                description="Return a unified diff of all changes made so far in the sandbox workspace.",
+                parameters=Schema(type=Type.OBJECT, properties={}),
+            ),
+            FunctionDeclaration(
+                name="run_analyzer",
+                description="Re-run the AgentCloud Deployment Readiness Analyzer. ALWAYS call this as your final action.",
+                parameters=Schema(type=Type.OBJECT, properties={}),
+            ),
+        ])
+    ]
+
+
 # Maximum total tool calls per attempt to prevent runaway loops
 MAX_TOOL_CALLS_PER_ATTEMPT = 40
 # Circuit breaker: max remediation attempts
 MAX_ATTEMPTS = 3
+
+
+class RemediationUnavailableError(RuntimeError):
+    """Raised when a real LLM run is required but Gemini is not configured."""
 
 
 class RemediationAgent:
@@ -40,9 +137,9 @@ class RemediationAgent:
     Uses the new google-genai SDK (not deprecated google-generativeai).
     """
 
-    def __init__(self, sandbox_id: str):
+    def __init__(self, sandbox_id: str, tools: SandboxTools | None = None, require_llm: bool = False):
         self.sandbox_id = sandbox_id
-        self.tools = SandboxTools(sandbox_id)
+        self.tools = tools or SandboxTools(sandbox_id)
         self._tool_call_log: list[ToolCallLog] = []
         self._call_sequence = 0
         self._provider = get_provider()
@@ -50,7 +147,17 @@ class RemediationAgent:
         if self._provider is None:
             logger.warning("No LLM provider configured — agent will run in dry-run mode.")
         else:
-            logger.info("Agent configured with %s", self._provider.__class__.__name__)
+            logger.warning("google-genai not installed — agent will run in dry-run mode.")
+
+        gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+        if require_llm and not gemini_key:
+            raise RemediationUnavailableError(
+                "AI remediation requires GEMINI_API_KEY and the google-genai package; refusing to dry-run."
+            )
+        if require_llm and self._provider is None:
+            raise RemediationUnavailableError(
+                "AI remediation requires GEMINI_API_KEY and the google-genai package; refusing to dry-run."
+            )
 
     # ------------------------------------------------------------------
     # Public entry point
@@ -350,8 +457,10 @@ class RemediationOrchestrator:
     shows blocking issues after MAX_ATTEMPTS, the deployment is marked FAILED.
     """
 
-    def __init__(self, sandbox_id: str):
+    def __init__(self, sandbox_id: str, tools: SandboxTools | None = None, require_llm: bool = False):
         self.sandbox_id = sandbox_id
+        self.tools = tools
+        self.require_llm = require_llm
         self.max_attempts = MAX_ATTEMPTS
 
     def remediate(
@@ -373,7 +482,7 @@ class RemediationOrchestrator:
             logger.info("Remediation attempt %d/%d for sandbox %s",
                         attempt, self.max_attempts, self.sandbox_id)
 
-            agent = RemediationAgent(self.sandbox_id)
+            agent = RemediationAgent(self.sandbox_id, tools=self.tools, require_llm=self.require_llm)
             result = agent.run(issues, analysis, attempt=attempt)
 
             if result.status in (
