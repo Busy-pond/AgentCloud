@@ -66,22 +66,22 @@ export default function HomePage() {
 
       <div className="mx-auto max-w-[1440px] px-4 sm:px-6">
         {/* Hero Section */}
-        <section className="grid items-center gap-10 border-b border-zinc-800 py-14 lg:grid-cols-12 lg:py-20">
+        <section className="grid items-center gap-8 border-b border-zinc-800 py-8 lg:grid-cols-12 lg:py-12">
           <div className="lg:col-span-6">
             <div className="inline-flex items-center gap-2 rounded-full border border-zinc-800 bg-[#121215] px-3 py-1 font-mono text-[11px] text-zinc-300">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
               <span>AUTONOMOUS CLOUD ORCHESTRATION ENGINE</span>
             </div>
 
-            <h1 className="mt-5 text-3xl font-semibold tracking-tight text-zinc-100 sm:text-4xl lg:text-[42px] lg:leading-[1.15]">
+            <h1 className="mt-4 text-3xl font-semibold tracking-tight text-zinc-100 sm:text-4xl lg:text-[40px] lg:leading-[1.15]">
               Scan, sandbox-test, and remediate deployments in one console.
             </h1>
 
-            <p className="mt-4 max-w-xl text-sm leading-relaxed text-zinc-400">
+            <p className="mt-3.5 max-w-xl text-sm leading-relaxed text-zinc-400">
               Connect any GitHub repository. AgentCloud provisions an isolated Docker sandbox, runs deep readiness inspections, generates verified patches for build defects, and deploys SHA-256 signed containers.
             </p>
 
-            <div className="mt-7 flex flex-wrap items-center gap-3">
+            <div className="mt-5 flex flex-wrap items-center gap-3">
               <Link
                 href="/signup"
                 className="inline-flex h-9 items-center gap-2 rounded-md bg-zinc-100 px-4 text-xs font-semibold text-zinc-950 transition-colors hover:bg-white"
@@ -99,23 +99,23 @@ export default function HomePage() {
             </div>
 
             {/* Clickable Spec Pills */}
-            <div className="mt-7 flex flex-wrap items-center gap-3 font-mono text-xs text-zinc-400">
+            <div className="mt-5 flex flex-wrap items-center gap-2.5 font-mono text-xs text-zinc-400">
               <Link
-                href="/about#pipeline-spec"
+                href="/features/scanner"
                 className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-[#121215] px-2.5 py-1 text-[11px] text-zinc-300 transition-colors hover:border-zinc-700 hover:text-white"
               >
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
                 <span>16-State OCC Pipeline</span>
               </Link>
               <Link
-                href="/about#sse-telemetry"
+                href="/features/sandbox"
                 className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-[#121215] px-2.5 py-1 text-[11px] text-zinc-300 transition-colors hover:border-zinc-700 hover:text-white"
               >
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
                 <span>Real-Time SSE Logs</span>
               </Link>
               <Link
-                href="/about#gatekeeper"
+                href="/features/gatekeeper"
                 className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-[#121215] px-2.5 py-1 text-[11px] text-zinc-300 transition-colors hover:border-zinc-700 hover:text-white"
               >
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
@@ -131,8 +131,8 @@ export default function HomePage() {
         </section>
 
         {/* Core Platform Capabilities with Custom Animated SVG Architecture Visuals */}
-        <section id="features" className="py-14">
-          <div className="flex items-center justify-between border-b border-zinc-800 pb-4">
+        <section id="features" className="py-8">
+          <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
             <div>
               <h2 className="text-lg font-semibold text-zinc-100">
                 Production Engineering Architecture
@@ -142,14 +142,14 @@ export default function HomePage() {
               </p>
             </div>
             <Link
-              href="/about#architecture"
+              href="/features/scanner"
               className="font-mono text-xs text-zinc-400 hover:text-zinc-100"
             >
               Read System Specs →
             </Link>
           </div>
 
-          <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="mt-5 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
             {capabilities.map((cap) => {
               const Icon = cap.icon;
               const Graphic = cap.graphic;
@@ -191,7 +191,7 @@ export default function HomePage() {
         </section>
 
         {/* Footer */}
-        <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-zinc-800 py-6 text-xs text-zinc-500">
+        <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-zinc-800 py-4 text-xs text-zinc-500">
           <div className="flex items-center gap-2 font-mono text-zinc-300">
             <Activity className="h-3.5 w-3.5 text-emerald-500" />
             <span>AgentCloud Control Plane v2.0</span>
