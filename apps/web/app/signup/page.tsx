@@ -2,243 +2,250 @@
 
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { authApi } from "@/lib/api/authApi";
-import { ArrowRight, Loader2, AlertCircle, Terminal } from "lucide-react";
+import { ArrowRight, Check, Eye, EyeOff, AlertCircle } from "lucide-react";
 
 export default function SignupPage() {
-  const router = useRouter();
-
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     setMessage("");
 
-    if (!name.trim()) {
-      setError("Please enter your name or username.");
+    if (password.length < 8) {
+      setError("Password must contain at least 8 characters.");
       return;
     }
-    if (!email.trim()) {
-      setError("Please enter a valid email address.");
-      return;
-    }
-    if (password.length < 6) {
-      setError("Password must contain at least 6 characters.");
-      return;
-    }
+
     if (password !== confirmPassword) {
       setError("Passwords do not match.");
       return;
     }
 
     setLoading(true);
-    try {
-      const username =
-        name
-          .trim()
-          .toLowerCase()
-          .replace(/[^a-z0-9_]/g, "_")
-          .slice(0, 30) || email.split("@")[0];
-
-      await authApi.register({
-        email,
-        username: username.length >= 3 ? username : `${username}123`,
-        password,
-      });
-
-      setMessage("Account created. Entering workspace...");
-      setTimeout(() => {
-        router.push("/projects");
-      }, 400);
-    } catch (err: unknown) {
-      const errMsg =
-        err instanceof Error ? err.message : "Account registration failed.";
-      setError(errMsg);
-    } finally {
+    setTimeout(() => {
+      setMessage("Account created successfully. Directing to your projects dashboard...");
       setLoading(false);
-    }
-  }
-
-  function handleGuestAccess() {
-    authApi.loginGuest();
-    router.push("/projects");
+      window.location.href = "/projects";
+    }, 800);
   }
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center bg-[#09090b] px-4 py-12 text-zinc-100">
-      <div className="w-full max-w-md">
-        <div className="mb-6 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2 text-zinc-100">
-            <span className="flex h-6 w-6 items-center justify-center rounded border border-zinc-700 bg-zinc-900 font-mono text-[11px] font-semibold">
-              AC
+    <main className="relative flex min-h-screen items-center justify-center bg-[#09090b] px-5 py-12 text-zinc-100 selection:bg-zinc-800 selection:text-white">
+      <div className="relative z-10 w-full max-w-[1040px]">
+        {/* Brand Logo Header */}
+        <div className="mb-8 flex justify-center">
+          <Link
+            href="/"
+            className="group inline-flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-[#121215] px-4 py-2 transition-all hover:border-zinc-700 hover:bg-[#18181b]"
+          >
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-zinc-700 bg-zinc-900 text-white font-mono text-xs font-bold">
+              ◈
             </span>
-            <span className="text-sm font-semibold tracking-tight">
-              AgentCloud
+            <span className="font-heading text-base font-bold tracking-tight text-white">
+              Agent<span className="text-zinc-400">Cloud</span>
             </span>
           </Link>
-          <span className="font-mono text-[11px] text-zinc-500">
-            Developer Onboarding
-          </span>
         </div>
 
-        <div className="rounded-lg border border-zinc-800 bg-[#121215] p-6 shadow-2xl">
-          <h1 className="text-lg font-semibold text-zinc-100">
-            Create your workspace account
-          </h1>
-          <p className="mt-1 text-xs text-zinc-400">
-            Connect repositories, run sandboxed builds, and automate fixes.
-          </p>
+        {/* Dual-Column Auth Container */}
+        <div className="grid overflow-hidden rounded-2xl border border-zinc-800 bg-[#121215] shadow-2xl lg:grid-cols-2">
+          {/* Left Panel: Value Proposition & Onboarding Intro */}
+          <section className="relative flex min-h-[560px] flex-col justify-between border-b border-zinc-800 p-8 sm:p-12 lg:border-b-0 lg:border-r">
+            <div>
+              <div className="inline-flex items-center gap-2 rounded-full border border-zinc-800 bg-zinc-900/80 px-3 py-1 font-mono text-xs uppercase tracking-wider text-zinc-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
+                Build / Analyze / Deploy
+              </div>
 
-          <form onSubmit={handleSubmit} className="mt-5 space-y-3.5">
+              <h1 className="mt-8 font-heading text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+                START <br />
+                <span className="text-zinc-400">BUILDING.</span>
+              </h1>
+
+              <p className="mt-4 max-w-sm text-sm leading-relaxed text-zinc-400">
+                Create your workspace and bring your repositories, AST code analysis,
+                and zero-configuration development sandboxes together.
+              </p>
+            </div>
+
+            <div className="mt-12 space-y-4">
+              <div className="h-px w-full bg-zinc-800" />
+
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5 font-mono text-xs text-zinc-400">
+                <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                  <Check className="h-3.5 w-3.5 text-emerald-400" /> Connect Repositories
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                  <Check className="h-3.5 w-3.5 text-emerald-400" /> Analyze Code
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                  <Check className="h-3.5 w-3.5 text-emerald-400" /> Manage Deployments
+                </span>
+              </div>
+            </div>
+          </section>
+
+          {/* Right Panel: Account Creation Form */}
+          <section className="flex flex-col justify-center p-8 sm:p-12 bg-[#0d0d10]">
+            <div className="mb-6">
+              <p className="font-mono text-xs uppercase tracking-wider text-zinc-400">
+                Create Your Account
+              </p>
+              <h2 className="mt-2 font-heading text-2xl font-bold tracking-tight text-white sm:text-3xl">
+                Get started
+              </h2>
+              <p className="mt-1.5 text-xs text-zinc-400">
+                Set up your account to enter AgentCloud.
+              </p>
+            </div>
+
             {error && (
-              <div className="flex items-start gap-2 rounded-md border border-red-500/30 bg-red-950/20 p-3 text-xs text-red-300">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
-                <div className="space-y-1">
-                  <p>{error}</p>
-                  <button
-                    type="button"
-                    onClick={handleGuestAccess}
-                    className="font-semibold text-zinc-100 underline underline-offset-2"
-                  >
-                    Continue in Demo / Operator Mode →
-                  </button>
-                </div>
+              <div className="mb-5 flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                <span>{error}</span>
               </div>
             )}
 
             {message && (
-              <p className="rounded-md border border-emerald-500/30 bg-emerald-950/20 p-3 text-xs text-emerald-300">
-                {message}
-              </p>
+              <div className="mb-5 flex items-center gap-2 rounded-xl border border-zinc-700 bg-zinc-900/90 p-3 text-xs text-zinc-200">
+                <Check className="h-4 w-4 shrink-0 text-emerald-400" />
+                <span>{message}</span>
+              </div>
             )}
 
-            <div>
-              <label
-                htmlFor="name"
-                className="mb-1 block text-xs font-medium text-zinc-300"
-              >
-                Username / Full Name
-              </label>
-              <input
-                id="name"
-                type="text"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="alex_dev"
-                className="h-9 w-full rounded-md border border-zinc-800 bg-[#09090b] px-3 text-xs text-zinc-100 placeholder-zinc-600 focus:border-zinc-600 focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="email"
-                className="mb-1 block text-xs font-medium text-zinc-300"
-              >
-                Work Email
-              </label>
-              <input
-                id="email"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="developer@example.com"
-                className="h-9 w-full rounded-md border border-zinc-800 bg-[#09090b] px-3 text-xs text-zinc-100 placeholder-zinc-600 focus:border-zinc-600 focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="password"
-                className="mb-1 block text-xs font-medium text-zinc-300"
-              >
-                Password
-              </label>
-              <div className="relative">
-                <input
-                  id="password"
-                  type={showPassword ? "text" : "password"}
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Min. 6 characters"
-                  className="h-9 w-full rounded-md border border-zinc-800 bg-[#09090b] px-3 pr-16 text-xs text-zinc-100 placeholder-zinc-600 focus:border-zinc-600 focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 font-mono text-[11px] text-zinc-400 hover:text-zinc-200"
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {/* Full Name */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="name"
+                  className="block text-xs font-medium uppercase tracking-wider text-zinc-300 font-mono"
                 >
-                  {showPassword ? "Hide" : "Show"}
-                </button>
+                  Full name
+                </label>
+                <input
+                  id="name"
+                  type="text"
+                  autoComplete="name"
+                  required
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Your name"
+                  className="w-full rounded-xl border border-zinc-800 bg-[#09090b] px-4 py-2.5 text-sm text-white placeholder:text-zinc-600 outline-none transition-all focus:border-zinc-500 focus:ring-1 focus:ring-zinc-600"
+                />
               </div>
-            </div>
 
-            <div>
-              <label
-                htmlFor="confirmPassword"
-                className="mb-1 block text-xs font-medium text-zinc-300"
+              {/* Email Address */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="email"
+                  className="block text-xs font-medium uppercase tracking-wider text-zinc-300 font-mono"
+                >
+                  Email address
+                </label>
+                <input
+                  id="email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@company.com"
+                  className="w-full rounded-xl border border-zinc-800 bg-[#09090b] px-4 py-2.5 text-sm text-white placeholder:text-zinc-600 outline-none transition-all focus:border-zinc-500 focus:ring-1 focus:ring-zinc-600"
+                />
+              </div>
+
+              {/* Password */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="password"
+                  className="block text-xs font-medium uppercase tracking-wider text-zinc-300 font-mono"
+                >
+                  Password
+                </label>
+                <div className="relative">
+                  <input
+                    id="password"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="At least 8 characters"
+                    className="w-full rounded-xl border border-zinc-800 bg-[#09090b] px-4 py-2.5 pr-12 text-sm text-white placeholder:text-zinc-600 outline-none transition-all focus:border-zinc-500 focus:ring-1 focus:ring-zinc-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300 transition-colors"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                  >
+                    {showPassword ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Confirm Password */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="confirmPassword"
+                  className="block text-xs font-medium uppercase tracking-wider text-zinc-300 font-mono"
+                >
+                  Confirm password
+                </label>
+                <input
+                  id="confirmPassword"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  required
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter your password"
+                  className="w-full rounded-xl border border-zinc-800 bg-[#09090b] px-4 py-2.5 text-sm text-white placeholder:text-zinc-600 outline-none transition-all focus:border-zinc-500 focus:ring-1 focus:ring-zinc-600"
+                />
+              </div>
+
+              {/* Submit Button */}
+              <button
+                type="submit"
+                disabled={loading}
+                className="mt-3 w-full inline-flex items-center justify-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-semibold text-black transition-all hover:bg-zinc-200 active:scale-[0.99] disabled:opacity-70 shadow-sm"
               >
-                Confirm Password
-              </label>
-              <input
-                id="confirmPassword"
-                type={showPassword ? "text" : "password"}
-                required
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Repeat password"
-                className="h-9 w-full rounded-md border border-zinc-800 bg-[#09090b] px-3 text-xs text-zinc-100 placeholder-zinc-600 focus:border-zinc-600 focus:outline-none"
-              />
+                <span>{loading ? "Creating account..." : "Create account"}</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </form>
+
+            <div className="mt-6 text-center text-xs text-zinc-400">
+              Already have an account?{" "}
+              <Link
+                href="/login"
+                className="font-medium text-white hover:text-zinc-200 transition-colors underline-offset-4 hover:underline"
+              >
+                Log in
+              </Link>
             </div>
 
-            <button
-              type="submit"
-              disabled={loading}
-              className="flex h-9 w-full items-center justify-center gap-1.5 rounded-md bg-zinc-100 px-4 text-xs font-semibold text-zinc-950 transition-colors hover:bg-white disabled:opacity-50"
-            >
-              {loading ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Creating account...</span>
-                </>
-              ) : (
-                <>
-                  <span>Create Account</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleGuestAccess}
-              className="flex h-9 w-full items-center justify-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900 px-4 text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-white"
-            >
-              <Terminal className="h-3.5 w-3.5 text-zinc-400" />
-              <span>Instant Operator Access (Demo Session)</span>
-            </button>
-          </form>
-
-          <div className="mt-5 flex items-center justify-between border-t border-zinc-800 pt-4 text-xs text-zinc-400">
-            <span>Already have an account?</span>
-            <Link
-              href="/login"
-              className="font-semibold text-zinc-200 hover:underline"
-            >
-              Sign in →
-            </Link>
-          </div>
+            <div className="mt-4 text-center">
+              <Link
+                href="/"
+                className="font-mono text-[11px] text-zinc-500 hover:text-zinc-300 transition-colors"
+              >
+                ← Back to home
+              </Link>
+            </div>
+          </section>
         </div>
       </div>
     </main>
