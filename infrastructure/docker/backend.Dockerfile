@@ -13,7 +13,8 @@ RUN pip install -r apps/backend/requirements.txt
 
 # Keep the monorepo layout so the sys.path bootstrapping (parents[2] / "services" / ...) works.
 COPY apps/backend apps/backend
-COPY services/repo-scanner/agent services/repo-scanner/agent
+COPY services/repo-scanner services/repo-scanner
+ENV PYTHONPATH="/app/apps/backend:/app/services/repo-scanner"
 
 RUN useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin agentcloud
 USER 10001:10001

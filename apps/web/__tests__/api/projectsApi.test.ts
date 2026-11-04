@@ -38,13 +38,11 @@ describe("Projects API (projectsApi.ts)", () => {
     expect(list[0].repo).toBe("github.com/org/repo");
   });
 
-  it("list() falls back gracefully to deployment list or default demo projects when API fails", async () => {
+  it("list() returns an empty array when API fails without injecting mock demo projects", async () => {
     global.fetch = vi.fn().mockRejectedValue(new Error("Network Error"));
 
     const list = await projectsApi.list();
-    expect(list.length).toBeGreaterThanOrEqual(1);
-    expect(list[0].id).toBe("agentcloud-demo");
-    expect(list[0].name).toBe("FastAPI Production Service");
+    expect(list).toEqual([]);
   });
 
   it("listRepositories() returns repository list or fallback defaults", async () => {

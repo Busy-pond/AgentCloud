@@ -1,95 +1,249 @@
-
 "use client";
 
 import Link from "next/link";
-import { Suspense } from "react";
-import { usePathname } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  Search,
+  ChevronRight,
+  Terminal,
+  FolderGit2,
+  ShieldCheck,
+  Plus,
+  BookOpen,
+  User,
+  Command,
+  X,
+  ArrowRight,
+  Activity,
+} from "lucide-react";
 
-const links = [
-  { label: "Home", href: "/" },
+const navItems = [
   { label: "Projects", href: "/projects" },
-  { label: "About", href: "/about" },
+  { label: "Admin", href: "/admin" },
+  { label: "Docs", href: "/about" },
+];
+
+const quickJumpCommands = [
+  { label: "All Projects Catalog", href: "/projects", category: "Navigation", icon: FolderGit2 },
+  { label: "Deploy New Repository", href: "/projects/new", category: "Actions", icon: Plus },
+  { label: "System & Sandbox Telemetry", href: "/admin", category: "Platform", icon: Activity },
+  { label: "Architecture & Documentation", href: "/about", category: "Platform", icon: BookOpen },
+  { label: "Account Sign In", href: "/login", category: "Account", icon: User },
 ];
 
 function NavbarContent() {
   const pathname = usePathname();
+  const router = useRouter();
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+      } else if (e.key === "Escape") {
+        setCommandOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const isActive = (href: string) =>
-    href === "/"
-      ? pathname === "/"
-      : pathname === href || pathname.startsWith(`${href}/`);
+    href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
+
+  // Extract breadcrumb segments from pathname
+  const segments = pathname.split("/").filter(Boolean);
+  const activeProjectId =
+    segments[0] === "projects" && segments[1] && segments[1] !== "new"
+      ? segments[1]
+      : null;
+
+  const filteredCommands = quickJumpCommands.filter(
+    (cmd) =>
+      cmd.label.toLowerCase().includes(query.toLowerCase()) ||
+      cmd.category.toLowerCase().includes(query.toLowerCase())
+  );
 
   return (
-    <nav className="relative z-50 mt-5 grid min-h-[78px] grid-cols-[1fr_auto_1fr] items-center rounded-[22px] border border-white/[0.09] bg-[#0e1014]/90 px-5 backdrop-blur-xl sm:px-8">
-
-      {/* Logo */}
-      <Link href="/" className="flex w-fit items-center gap-3">
-        <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/[0.09] bg-white/[0.04] text-xl text-[#a5b4fc] transition-all duration-300 hover:border-[#a5b4fc]/40 hover:bg-[#a5b4fc]/10">
-          ◈
-        </span>
-        <span className="font-serif text-xl font-bold tracking-tight text-white sm:text-2xl">
-          Agent<span className="text-[#a5b4fc]">Cloud</span>
-        </span>
-      </Link>
-
-      {/* Main navigation */}
-      <div className="hidden w-[360px] grid-cols-3 items-center md:grid">
-        {links.map((item) => {
-          const active = isActive(item.href);
-
-          return (
+    <>
+      <header className="sticky top-0 z-40 h-12 w-full border-b border-zinc-800 bg-[#09090b]/95 backdrop-blur-md">
+        <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between px-4 sm:px-6">
+          {/* Left: Brand & Breadcrumbs */}
+          <div className="flex items-center gap-2 text-xs">
             <Link
-              key={item.href}
-              href={item.href}
-              className={`group relative flex justify-center rounded-full px-4 py-3 font-serif text-[15px] transition-all duration-300 ${
-                active
-                  ? "text-white"
-                  : "text-[#929aaa] hover:bg-white/[0.045] hover:text-[#c4ccff]"
-              }`}
+              href="/"
+              className="flex items-center gap-2 font-semibold tracking-tight text-zinc-100 transition-colors hover:text-white"
             >
-              {item.label}
-              <span
-                className={`absolute bottom-1 h-[2px] rounded-full bg-[#a5b4fc] transition-all duration-300 ${
-                  active
-                    ? "w-5 opacity-100"
-                    : "w-0 opacity-0 group-hover:w-5 group-hover:opacity-100"
-                }`}
-              />
+              <span className="flex h-6 w-6 items-center justify-center rounded border border-zinc-700 bg-zinc-900 font-mono text-[11px] text-zinc-200">
+                AC
+              </span>
+              <span className="text-[13px] font-semibold">AgentCloud</span>
             </Link>
-          );
-        })}
-      </div>
 
-      {/* Get started */}
-      <div className="flex items-center justify-end">
-        <Link
-          href="/login"
-          className="rounded-full bg-white px-4 py-3 font-serif text-xs font-semibold text-[#090a0d] transition-all duration-300 hover:-translate-y-0.5 hover:bg-[#dce3ff] sm:px-5 sm:text-sm"
+            <span className="text-zinc-700">/</span>
+
+            <Link
+              href="/projects"
+              className="hidden items-center gap-1.5 rounded px-1.5 py-1 font-mono text-xs text-zinc-400 transition-colors hover:bg-zinc-900 hover:text-zinc-200 sm:inline-flex"
+            >
+              <span>default-org</span>
+            </Link>
+
+            {activeProjectId && (
+              <>
+                <ChevronRight className="hidden h-3.5 w-3.5 text-zinc-700 sm:block" />
+                <Link
+                  href={`/projects/${activeProjectId}`}
+                  className="inline-flex items-center gap-1.5 rounded bg-zinc-900 px-2 py-0.5 font-mono text-xs font-medium text-zinc-200 border border-zinc-800"
+                >
+                  <FolderGit2 className="h-3 w-3 text-zinc-400" />
+                  <span className="max-w-[140px] truncate">{activeProjectId}</span>
+                </Link>
+              </>
+            )}
+          </div>
+
+          {/* Center: Command Palette Trigger (⌘K) */}
+          <div className="hidden flex-1 justify-center px-6 md:flex">
+            <button
+              type="button"
+              onClick={() => setCommandOpen(true)}
+              aria-label="Open command palette"
+              className="flex h-7 w-full max-w-xs items-center justify-between rounded-md border border-zinc-800 bg-[#121215] px-2.5 text-xs text-zinc-400 transition-colors hover:border-zinc-700 hover:bg-zinc-900 hover:text-zinc-300"
+            >
+              <span className="flex items-center gap-2">
+                <Search className="h-3.5 w-3.5 text-zinc-500" />
+                <span>Search projects, logs, SHAs...</span>
+              </span>
+              <kbd className="inline-flex items-center gap-0.5 rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                ⌘K
+              </kbd>
+            </button>
+          </div>
+
+          {/* Right: Navigation Links, System Status, Account */}
+          <div className="flex items-center gap-3">
+            <nav className="hidden items-center gap-1 sm:flex">
+              {navItems.map((item) => {
+                const active = isActive(item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                      active
+                        ? "bg-zinc-900 text-zinc-100"
+                        : "text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-200"
+                    }`}
+                  >
+                    {item.label}
+                  </Link>
+                );
+              })}
+            </nav>
+
+            <div className="hidden h-4 w-px bg-zinc-800 sm:block" />
+
+            <div
+              className="hidden items-center gap-1.5 rounded-full border border-zinc-800 bg-[#121215] px-2.5 py-0.5 text-[11px] text-zinc-400 lg:flex"
+              title="All platform sandboxes and worker queues operational"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              <span>Systems Normal</span>
+            </div>
+
+            <Link
+              href="/projects/new"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-zinc-100 px-2.5 text-xs font-medium text-zinc-950 transition-colors hover:bg-white"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">New Project</span>
+            </Link>
+
+            <Link
+              href="/login"
+              aria-label="Account sign in"
+              className="flex h-7 w-7 items-center justify-center rounded-md border border-zinc-800 bg-[#121215] text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:bg-zinc-900 hover:text-white"
+            >
+              <User className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+        </div>
+      </header>
+
+      {/* Command Palette Modal (⌘K) */}
+      {commandOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 pt-24 px-4 backdrop-blur-xs"
+          onClick={() => setCommandOpen(false)}
         >
-          Get started
-          <span className="ml-1">↗</span>
-        </Link>
-      </div>
+          <div
+            className="w-full max-w-lg overflow-hidden rounded-lg border border-zinc-700 bg-[#18181b] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center border-b border-zinc-800 px-3 py-2.5">
+              <Command className="mr-2.5 h-4 w-4 text-zinc-400" />
+              <input
+                type="text"
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Type a command or search routes..."
+                className="w-full bg-transparent text-[13px] text-zinc-100 placeholder-zinc-500 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setCommandOpen(false)}
+                className="rounded p-1 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-300"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
 
-      {/* Mobile navigation */}
-      <div className="col-span-3 grid grid-cols-3 border-t border-white/[0.07] py-2 md:hidden">
-        {links.map((item) => {
-          const active = isActive(item.href);
+            <div className="max-h-72 overflow-y-auto p-1.5">
+              {filteredCommands.length === 0 ? (
+                <div className="py-8 text-center text-xs text-zinc-500">
+                  No matching commands or routes found.
+                </div>
+              ) : (
+                filteredCommands.map((cmd) => {
+                  const Icon = cmd.icon;
+                  return (
+                    <button
+                      key={cmd.href}
+                      type="button"
+                      onClick={() => {
+                        setCommandOpen(false);
+                        setQuery("");
+                        router.push(cmd.href);
+                      }}
+                      className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-xs text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Icon className="h-3.5 w-3.5 text-zinc-400" />
+                        <span>{cmd.label}</span>
+                      </span>
+                      <span className="flex items-center gap-1.5 font-mono text-[11px] text-zinc-500">
+                        <span>{cmd.category}</span>
+                        <ArrowRight className="h-3 w-3" />
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
 
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={`py-2 text-center font-serif text-xs transition ${
-                active ? "text-[#a5b4fc]" : "text-[#929aaa]"
-              }`}
-            >
-              {item.label}
-            </Link>
-          );
-        })}
-      </div>
-    </nav>
+            <div className="flex items-center justify-between border-t border-zinc-800 bg-zinc-950/60 px-3 py-1.5 text-[11px] text-zinc-500">
+              <span>Navigate with Tab / Enter</span>
+              <span className="font-mono">ESC to close</span>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -97,7 +251,7 @@ export default function Navbar() {
   return (
     <Suspense
       fallback={
-        <div className="relative z-50 mt-5 min-h-[78px] rounded-[22px] border border-white/[0.09] bg-[#0e1014]/90" />
+        <header className="sticky top-0 z-40 h-12 w-full border-b border-zinc-800 bg-[#09090b]" />
       }
     >
       <NavbarContent />

@@ -1,4 +1,3 @@
-@import url("https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap");
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
@@ -50,72 +49,64 @@
 }
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
-}
+  /* Production Dark-Zinc Developer Console Tokens */
+  --bg-canvas: #09090b;            /* zinc-950: Main background */
+  --bg-surface: #121215;           /* Card & container background */
+  --bg-surface-hover: #18181b;     /* zinc-900: Row/button hover */
+  --bg-surface-active: #27272a;    /* zinc-800: Pressed state */
+  --bg-overlay: #18181b;           /* Modals, popovers, dropdowns */
 
-.dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  /* Borders & Dividers */
+  --border-subtle: #1e1e24;        /* Inner card dividers */
+  --border-default: #27272a;       /* zinc-800: Standard 1px container border */
+  --border-hover: #3f3f46;         /* zinc-700: Focus/hover border */
+
+  /* Foreground / Typography */
+  --text-primary: #fafafa;         /* zinc-50: Headers & primary text */
+  --text-secondary: #a1a1aa;       /* zinc-400: Subtitles & field labels */
+  --text-muted: #71717a;           /* zinc-500: Timestamps & inactive states */
+  --text-disabled: #52525b;        /* zinc-600: Inactive buttons */
+
+  /* Functional Status Indicators */
+  --status-success: #22c55e;       /* emerald-500 */
+  --status-success-bg: rgba(34, 197, 94, 0.1);
+  --status-warning: #f59e0b;       /* amber-500 */
+  --status-warning-bg: rgba(245, 158, 11, 0.1);
+  --status-error: #ef4444;         /* red-500 */
+  --status-error-bg: rgba(239, 68, 68, 0.1);
+  --status-progress: #3b82f6;      /* blue-500 */
+  --status-progress-bg: rgba(59, 130, 246, 0.1);
+  --status-ai: #a855f7;            /* purple-500 */
+  --status-ai-bg: rgba(168, 85, 247, 0.1);
+
+  /* Shadcn/Tailwind compatibility mappings (Dark-first) */
+  --background: #09090b;
+  --foreground: #fafafa;
+  --card: #121215;
+  --card-foreground: #fafafa;
+  --popover: #18181b;
+  --popover-foreground: #fafafa;
+  --primary: #fafafa;
+  --primary-foreground: #09090b;
+  --secondary: #18181b;
+  --secondary-foreground: #fafafa;
+  --muted: #18181b;
+  --muted-foreground: #a1a1aa;
+  --accent: #27272a;
+  --accent-foreground: #fafafa;
+  --destructive: #ef4444;
+  --border: #27272a;
+  --input: #27272a;
+  --ring: #52525b;
+  --radius: 0.375rem;
+  --sidebar: #0c0c0e;
+  --sidebar-foreground: #fafafa;
+  --sidebar-primary: #fafafa;
+  --sidebar-primary-foreground: #09090b;
+  --sidebar-accent: #18181b;
+  --sidebar-accent-foreground: #fafafa;
+  --sidebar-border: #27272a;
+  --sidebar-ring: #52525b;
 }
 
 @layer base {
@@ -124,8 +115,10 @@
   }
 
   body {
-    @apply bg-background text-foreground;
-    background-color: #080a10;
+    @apply bg-background text-foreground antialiased selection:bg-zinc-800 selection:text-zinc-100;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
   html {
@@ -134,8 +127,77 @@
   }
 }
 
-.font-pixel {
-  font-family: "Press Start 2P", monospace;
-  font-weight: 400;
-  text-wrap: balance;
+/* Custom Subtle Technical Animations for AgentCloud Architecture */
+@keyframes scanSweep {
+  0% {
+    transform: translateY(0%);
+    opacity: 0.15;
+  }
+  50% {
+    transform: translateY(180%);
+    opacity: 0.8;
+  }
+  100% {
+    transform: translateY(0%);
+    opacity: 0.15;
+  }
+}
+
+@keyframes dashFlow {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes packetPulse {
+  0%, 100% {
+    opacity: 0.2;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.05);
+  }
+}
+
+@keyframes loopOrbit {
+  0% {
+    stroke-dashoffset: 100;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-scan-sweep {
+  animation: scanSweep 3.5s ease-in-out infinite;
+}
+
+.animate-dash-flow {
+  animation: dashFlow 2s linear infinite;
+}
+
+.animate-packet-pulse {
+  animation: packetPulse 2.5s ease-in-out infinite;
+}
+
+.animate-loop-orbit {
+  animation: loopOrbit 4s linear infinite;
+}
+
+/* Shimmer Wave for Custom Skeletonisers */
+@keyframes shimmerWave {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.animate-shimmer-wave {
+  animation: shimmerWave 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }

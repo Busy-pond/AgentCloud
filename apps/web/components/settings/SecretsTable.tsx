@@ -1,0 +1,390 @@
+"use client";
+
+import { useState } from "react";
+import {
+  Key,
+  Eye,
+  EyeOff,
+  Trash2,
+  Plus,
+  Copy,
+  Check,
+  FileText,
+  Lock,
+} from "lucide-react";
+
+export interface SecretRow {
+  key: string;
+  value: string;
+  environments: Array<"Production" | "Preview" | "Development">;
+  revealed?: boolean;
+}
+
+interface SecretsTableProps {
+  initialSecrets?: SecretRow[];
+  onSaveSecrets?: (secrets: Record<string, string>) => Promise<void> | void;
+}
+
+const DEFAULT_SECRETS: SecretRow[] = [
+  {
+    key: "DATABASE_URL",
+    value: "postgresql://postgres:secret@db.internal:5432/agentcloud",
+    environments: ["Production", "Preview"],
+  },
+  {
+    key: "REDIS_URL",
+    value: "redis://cache.internal:6379/0",
+    environments: ["Production", "Preview", "Development"],
+  },
+  {
+    key: "JWT_SECRET_KEY",
+    value: "sk_prod_98a7bc654f12e34d9081726354",
+    environments: ["Production"],
+  },
+];
+
+export default function SecretsTable({
+  initialSecrets = DEFAULT_SECRETS,
+  onSaveSecrets,
+}: SecretsTableProps) {
+  const [secrets, setSecrets] = useState<SecretRow[]>(initialSecrets);
+  const [newKey, setNewKey] = useState("");
+  const [newVal, setNewVal] = useState("");
+  const [selectedEnvs, setSelectedEnvs] = useState<
+    Array<"Production" | "Preview" | "Development">
+  >(["Production", "Preview"]);
+  const [bulkMode, setBulkMode] = useState(false);
+  const [bulkText, setBulkText] = useState("");
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [savedBanner, setSavedBanner] = useState(false);
+
+  const toggleEnv = (env: "Production" | "Preview" | "Development") => {
+    setSelectedEnvs((prev) =>
+      prev.includes(env) ? prev.filter((e) => e !== env) : [...prev, env]
+    );
+  };
+
+  const handleAddSecret = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const formattedKey = newKey
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_]/g, "_");
+    if (!formattedKey || !newVal.trim()) return;
+
+    const updated: SecretRow[] = [
+      ...secrets.filter((s) => s.key !== formattedKey),
+      {
+        key: formattedKey,
+        value: newVal.trim(),
+        environments:
+          selectedEnvs.length > 0 ? selectedEnvs : ["Production"],
+        revealed: false,
+      },
+    ];
+    setSecrets(updated);
+    setNewKey("");
+    setNewVal("");
+
+    if (onSaveSecrets) {
+      setSaving(true);
+      try {
+        await onSaveSecrets({ [formattedKey]: newVal.trim() });
+        setSavedBanner(true);
+        setTimeout(() => setSavedBanner(false), 2500);
+      } finally {
+        setSaving(false);
+      }
+    }
+  };
+
+  const handleBulkParse = async () => {
+    const lines = bulkText.split("\n");
+    const parsedMap: Record<string, string> = {};
+    const nextRows = [...secrets];
+
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eqIdx = trimmed.indexOf("=");
+      if (eqIdx === -1) continue;
+      const k = trimmed
+        .slice(0, eqIdx)
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_]/g, "_");
+      const v = trimmed
+        .slice(eqIdx + 1)
+        .trim()
+        .replace(/^['"]|['"]$/g, "");
+      if (k && v) {
+        parsedMap[k] = v;
+        const existingIdx = nextRows.findIndex((r) => r.key === k);
+        const rowObj: SecretRow = {
+          key: k,
+          value: v,
+          environments: ["Production", "Preview"],
+          revealed: false,
+        };
+        if (existingIdx >= 0) nextRows[existingIdx] = rowObj;
+        else nextRows.push(rowObj);
+      }
+    }
+
+    setSecrets(nextRows);
+    setBulkText("");
+    setBulkMode(false);
+
+    if (onSaveSecrets && Object.keys(parsedMap).length > 0) {
+      setSaving(true);
+      try {
+        await onSaveSecrets(parsedMap);
+        setSavedBanner(true);
+        setTimeout(() => setSavedBanner(false), 2500);
+      } finally {
+        setSaving(false);
+      }
+    }
+  };
+
+  const toggleReveal = (key: string) => {
+    setSecrets((prev) =>
+      prev.map((s) => (s.key === key ? { ...s, revealed: !s.revealed } : s))
+    );
+  };
+
+  const handleDelete = (key: string) => {
+    setSecrets((prev) => prev.filter((s) => s.key !== key));
+  };
+
+  const handleCopy = async (key: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(null), 1800);
+    } catch {
+      // Fallback
+    }
+  };
+
+  return (
+    <div
+      data-testid="secrets-table"
+      className="rounded-lg border border-zinc-800 bg-[#121215]"
+    >
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 px-4 py-3">
+        <div className="flex items-center gap-2">
+          <Key className="h-4 w-4 text-zinc-400" />
+          <div>
+            <h3 className="text-sm font-semibold text-zinc-100">
+              Environment Variables & Secrets Vault
+            </h3>
+            <p className="text-xs text-zinc-400">
+              Encrypted with AES-256-GCM at rest and injected into sandbox & production containers.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {savedBanner && (
+            <span className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 font-mono text-[11px] text-emerald-400">
+              <Check className="h-3 w-3" />
+              <span>Synced to Vault</span>
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setBulkMode((b) => !b)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-3 text-xs font-medium text-zinc-200 transition-colors hover:border-zinc-600 hover:bg-zinc-800"
+          >
+            <FileText className="h-3.5 w-3.5 text-zinc-400" />
+            <span>{bulkMode ? "Close Bulk Import" : "Paste .env"}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Bulk .env Paste Drawer */}
+      {bulkMode && (
+        <div className="border-b border-zinc-800 bg-[#09090b] p-4">
+          <label className="block text-xs font-medium text-zinc-300">
+            Paste raw <code className="font-mono text-zinc-200">.env</code> key-value pairs
+          </label>
+          <textarea
+            rows={4}
+            value={bulkText}
+            onChange={(e) => setBulkText(e.target.value)}
+            placeholder={"DATABASE_URL=postgresql://user:pass@host:5432/db\nAPI_KEY=sk_live_12345"}
+            className="mt-2 w-full rounded-md border border-zinc-800 bg-[#121215] p-2.5 font-mono text-xs text-zinc-100 placeholder-zinc-600 focus:border-zinc-600 focus:outline-none"
+          />
+          <div className="mt-2 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setBulkMode(false)}
+              className="h-7 rounded-md border border-zinc-800 px-3 text-xs text-zinc-400 hover:text-zinc-200"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleBulkParse}
+              className="h-7 rounded-md bg-zinc-100 px-3 text-xs font-semibold text-zinc-950 hover:bg-white"
+            >
+              Import Variables
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Add Single Secret Form */}
+      <form
+        onSubmit={handleAddSecret}
+        className="border-b border-zinc-800 bg-zinc-950/40 p-4"
+      >
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+          <div className="sm:col-span-4">
+            <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+              Key
+            </label>
+            <input
+              type="text"
+              value={newKey}
+              onChange={(e) => setNewKey(e.target.value.toUpperCase())}
+              placeholder="e.g. STRIPE_SECRET_KEY"
+              className="h-9 w-full rounded-md border border-zinc-800 bg-[#09090b] px-3 font-mono text-xs text-zinc-100 placeholder-zinc-600 focus:border-zinc-600 focus:outline-none"
+            />
+          </div>
+
+          <div className="sm:col-span-5">
+            <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+              Value
+            </label>
+            <input
+              type="password"
+              value={newVal}
+              onChange={(e) => setNewVal(e.target.value)}
+              placeholder="Secret value..."
+              className="h-9 w-full rounded-md border border-zinc-800 bg-[#09090b] px-3 font-mono text-xs text-zinc-100 placeholder-zinc-600 focus:border-zinc-600 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex items-end sm:col-span-3">
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-md bg-zinc-100 px-3 text-xs font-semibold text-zinc-950 transition-colors hover:bg-white disabled:opacity-50"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add Variable</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Target Environment Scope Checkboxes */}
+        <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-zinc-400">
+          <span className="text-[11px] uppercase tracking-wider text-zinc-500">
+            Target Scopes:
+          </span>
+          {(["Production", "Preview", "Development"] as const).map((env) => {
+            const active = selectedEnvs.includes(env);
+            return (
+              <button
+                key={env}
+                type="button"
+                onClick={() => toggleEnv(env)}
+                className={`rounded border px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                  active
+                    ? "border-zinc-600 bg-zinc-800 text-zinc-100"
+                    : "border-zinc-800 bg-zinc-950 text-zinc-500 hover:text-zinc-300"
+                }`}
+              >
+                {active ? "✓ " : ""}
+                {env}
+              </button>
+            );
+          })}
+        </div>
+      </form>
+
+      {/* Secrets Key-Value Table */}
+      <div className="divide-y divide-zinc-800/80">
+        {secrets.length === 0 ? (
+          <div className="py-10 text-center text-xs text-zinc-500">
+            No environment variables configured yet.
+          </div>
+        ) : (
+          secrets.map((secret) => (
+            <div
+              key={secret.key}
+              className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs transition-colors hover:bg-[#18181b]/60"
+            >
+              <div className="flex min-w-[200px] items-center gap-2.5">
+                <Lock className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                <span className="font-mono font-semibold text-zinc-100">
+                  {secret.key}
+                </span>
+              </div>
+
+              {/* Masked / Revealed Value */}
+              <div className="flex flex-1 items-center gap-2 font-mono text-xs text-zinc-400">
+                <span className="truncate max-w-[260px]">
+                  {secret.revealed ? secret.value : "••••••••••••••••••••••••"}
+                </span>
+              </div>
+
+              {/* Environment Scopes */}
+              <div className="hidden items-center gap-1.5 md:flex">
+                {secret.environments.map((env) => (
+                  <span
+                    key={env}
+                    className="rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400"
+                  >
+                    {env}
+                  </span>
+                ))}
+              </div>
+
+              {/* Row Actions */}
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => toggleReveal(secret.key)}
+                  aria-label={secret.revealed ? `Hide ${secret.key}` : `Reveal ${secret.key}`}
+                  className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                >
+                  {secret.revealed ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCopy(secret.key, secret.value)}
+                  aria-label={`Copy ${secret.key}`}
+                  className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                >
+                  {copiedKey === secret.key ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDelete(secret.key)}
+                  aria-label={`Delete ${secret.key}`}
+                  className="rounded p-1.5 text-zinc-400 hover:bg-red-500/10 hover:text-red-400"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
