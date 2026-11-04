@@ -20,6 +20,9 @@ trap cleanup SIGINT SIGTERM EXIT
 # 1. Start Database & Cache Containers
 echo "[1/4] Starting PostgreSQL and Redis containers..."
 
+# Stop any containerized backend/worker occupying port 8000
+docker compose stop backend worker 2>/dev/null || true
+
 # Release stale ports if leftover from previous sessions
 fuser -k 8000/tcp 2>/dev/null || true
 fuser -k 3000/tcp 2>/dev/null || true

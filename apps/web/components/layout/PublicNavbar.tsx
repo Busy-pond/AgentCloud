@@ -36,8 +36,12 @@ export default function PublicNavbar() {
               Pipeline Specs
             </Link>
             <Link
-              href="/#features"
-              className="rounded-md px-3 py-1.5 text-xs font-medium text-zinc-400 transition-colors hover:text-zinc-100"
+              href="/features"
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                pathname === "/features"
+                  ? "text-zinc-100 font-semibold"
+                  : "text-zinc-400 hover:text-zinc-100"
+              }`}
             >
               Features
             </Link>

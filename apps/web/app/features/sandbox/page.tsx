@@ -1,93 +1,185 @@
 "use client";
 
 import React from "react";
-import Link from "next/link";
-import { Terminal, CheckCircle2, ArrowRight, ArrowLeft, Cpu, Activity } from "lucide-react";
+import { Terminal, Cpu, Box, Activity, ShieldCheck, Gauge, Server, HardDrive } from "lucide-react";
+import InteractiveFeatureWorkbench from "@/components/features/InteractiveFeatureWorkbench";
 import SandboxEnclaveGraphic from "@/components/graphics/SandboxEnclaveGraphic";
 
 export default function SandboxFeaturePage() {
-  return (
-    <div className="space-y-8">
-      {/* Header */}
-      <div className="rounded-xl border border-zinc-800 bg-[#121215] p-6 sm:p-8">
-        <div className="flex items-center gap-2 font-mono text-xs text-blue-400">
-          <Terminal className="h-4 w-4" />
-          <span>PHASE 02 • EPHEMERAL DOCKER RUNTIME</span>
-        </div>
-        <h1 className="mt-3 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-          Isolated Ephemeral Sandboxes
-        </h1>
-        <p className="mt-2 text-sm leading-relaxed text-zinc-400 max-w-2xl">
-          Every Git revision is spun up in an isolated, resource-capped Docker container. AgentCloud runs automated unit and integration smoke tests while multiplexing live ANSI stdout and stderr streams over real-time Server-Sent Events.
-        </p>
+  const steps = [
+    {
+      id: "ephemeral-provisioning",
+      number: "01",
+      title: "Ephemeral Container Enclave",
+      summary: "Provisions an isolated Docker container with zero persistent host contamination.",
+      details:
+        "Spins up dedicated container runners (e.g. sbx-8f4b1e2a) configured with non-root security contexts, isolated network bridges, and automatic teardown upon test completion.",
+      tags: ["Docker", "Non-Root", "Auto-Teardown"],
+    },
+    {
+      id: "cgroup-limits",
+      number: "02",
+      title: "Cgroup Resource Caps & Quotas",
+      summary: "Enforces hard memory limits (512MB) and 1.0 vCPU throttles via Linux cgroups.",
+      details:
+        "Prevents fork-bombs, runaway compile loops, and host resource starvation. If memory threshold is approached, the sandbox alerts the orchestration supervisor without crashing the node.",
+      tags: ["512MB RAM", "1.0 vCPU", "pids_limit=100"],
+    },
+    {
+      id: "readonly-root",
+      number: "03",
+      title: "Read-Only Root Filesystem",
+      summary: "Guarantees test hermeticity using isolated tmpfs mountpoints.",
+      details:
+        "System directories (/usr, /etc, /bin) are mounted strictly read-only. Temporary build artifacts and cache directories are isolated in RAM-backed tmpfs mounts.",
+      tags: ["read-only", "tmpfs", "hermetic"],
+    },
+    {
+      id: "sse-multiplexing",
+      number: "04",
+      title: "Real-Time ANSI Log Streaming",
+      summary: "Multiplexes live stdout/stderr streams into Redis Pub/Sub directly to the browser.",
+      details:
+        "Streams test runner output (pytest, npm test, vitest) with ANSI color codes intact over Server-Sent Events with sub-50ms latency.",
+      tags: ["Server-Sent Events", "Redis", "sub-50ms"],
+    },
+  ];
 
-        {/* Live Vector Graphic Demonstration */}
-        <div className="mt-6 pt-6 border-t border-zinc-800/80">
-          <SandboxEnclaveGraphic />
-        </div>
-      </div>
+  const quickSpecs = [
+    { label: "Memory Cap", value: "512 MB", icon: Cpu },
+    { label: "CPU Limit", value: "1.0 vCPU", icon: Gauge },
+    { label: "Teardown", value: "100% Auto", icon: Box },
+  ];
 
-      {/* Technical Specifications Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="rounded-xl border border-zinc-800 bg-[#121215] p-6">
-          <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-            <Cpu className="h-4 w-4 text-blue-400" />
-            <span>Strict Resource Limits & Isolation</span>
-          </h2>
-          <p className="mt-2 text-xs leading-relaxed text-zinc-400">
-            Enforces strict memory caps (e.g. 512MB default), 1.0 vCPU throttles, non-root user execution, and ephemeral networking to protect host nodes against runaway builds or fork-bombs.
-          </p>
-          <ul className="mt-4 space-y-2 text-xs text-zinc-300">
-            <li className="flex items-center gap-2">
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-              <span>Cgroup-enforced memory & CPU limits</span>
-            </li>
-            <li className="flex items-center gap-2">
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-              <span>Automatic container teardown upon completion</span>
-            </li>
-            <li className="flex items-center gap-2">
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-              <span>Full read-only root filesystems with isolated tmpfs</span>
-            </li>
-          </ul>
-        </div>
-
-        <div className="rounded-xl border border-zinc-800 bg-[#121215] p-6">
-          <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-            <Activity className="h-4 w-4 text-blue-400" />
-            <span>High-Throughput ANSI Telemetry</span>
-          </h2>
-          <p className="mt-2 text-xs leading-relaxed text-zinc-400">
-            Raw terminal streams are piped to Redis Pub/Sub channels and streamed to the web frontend using Server-Sent Events with sub-50ms latency.
-          </p>
-          <div className="mt-4 rounded-lg border border-zinc-800 bg-[#09090b] p-3 font-mono text-[11px] text-zinc-400">
-            <p className="text-zinc-500">pytest -v --maxfail=1</p>
-            <p className="text-emerald-400">test_api_health.py::test_status PASSED [ 50%]</p>
-            <p className="text-emerald-400">test_api_health.py::test_ready PASSED [100%]</p>
-            <p className="text-blue-400">=== 24 passed in 0.42s ===</p>
+  const tabs = [
+    {
+      id: "visual-enclave",
+      label: "Visual Enclave",
+      icon: Server,
+      badge: "ACTIVE",
+      content: (
+        <div className="flex flex-col items-center justify-center py-6">
+          <div className="w-full max-w-md rounded-lg border border-zinc-800 bg-[#09090c] p-6 shadow-inner">
+            <div className="flex items-center justify-between pb-3 mb-4 border-b border-zinc-800/80 font-mono text-[11px]">
+              <span className="text-blue-400 font-semibold flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-blue-400 animate-ping" />
+                CONTAINER // sbx-8f4b1e2a
+              </span>
+              <span className="text-zinc-500">CGROUP: 512MB</span>
+            </div>
+            <SandboxEnclaveGraphic />
+            <div className="mt-4 pt-3 border-t border-zinc-800/80 flex items-center justify-between font-mono text-[10px] text-zinc-400">
+              <span>IMAGE: python:3.11-slim</span>
+              <span className="text-emerald-400">STATUS: TESTS_RUNNING</span>
+            </div>
           </div>
         </div>
-      </div>
+      ),
+    },
+    {
+      id: "live-ansi-telemetry",
+      label: "Live ANSI Telemetry",
+      icon: Terminal,
+      content: (
+        <div className="space-y-1 font-mono text-xs">
+          <p className="text-zinc-500">// Real-Time Container stdout/stderr Stream</p>
+          <p className="text-zinc-400">
+            <span className="text-zinc-600">[17:21:04.112]</span> $ pytest -v --maxfail=1
+          </p>
+          <p className="text-zinc-400">
+            <span className="text-zinc-600">[17:21:04.150]</span> ============================= test session starts ==============================
+          </p>
+          <p className="text-zinc-400">
+            <span className="text-zinc-600">[17:21:04.152]</span> platform linux -- Python 3.11.9, pytest-8.3.4, pluggy-1.5.0
+          </p>
+          <p className="text-zinc-400">
+            <span className="text-zinc-600">[17:21:04.155]</span> rootdir: /workspace, configfile: pyproject.toml
+          </p>
+          <p className="text-zinc-400">
+            <span className="text-zinc-600">[17:21:04.220]</span> collected 24 items
+          </p>
+          <p className="text-zinc-300">
+            <span className="text-zinc-600">[17:21:04.301]</span> tests/test_api_health.py::test_health_status <span className="text-emerald-400 font-bold">PASSED [  4%]</span>
+          </p>
+          <p className="text-zinc-300">
+            <span className="text-zinc-600">[17:21:04.340]</span> tests/test_api_health.py::test_database_ping <span className="text-emerald-400 font-bold">PASSED [  8%]</span>
+          </p>
+          <p className="text-zinc-300">
+            <span className="text-zinc-600">[17:21:04.380]</span> tests/test_projects.py::test_project_crud <span className="text-emerald-400 font-bold">PASSED [ 12%]</span>
+          </p>
+          <p className="text-zinc-300">
+            <span className="text-zinc-600">[17:21:04.440]</span> tests/test_scanner.py::test_ast_parsing <span className="text-emerald-400 font-bold">PASSED [ 16%]</span>
+          </p>
+          <p className="text-blue-400 font-semibold pt-1">
+            <span className="text-zinc-600">[17:21:04.620]</span> ========================= 24 passed in 0.42s =========================
+          </p>
+        </div>
+      ),
+    },
+    {
+      id: "cgroup-stats",
+      label: "Cgroup Hardware Quotas",
+      icon: HardDrive,
+      content: (
+        <div className="space-y-3 font-mono text-xs">
+          <p className="text-zinc-500">// Kernel Cgroup Enclave Statistics</p>
+          <div className="rounded-lg border border-zinc-800 bg-[#09090b] p-3 space-y-2">
+            <div>
+              <div className="flex justify-between text-[11px] mb-1">
+                <span className="text-zinc-400">RAM Allocation (cgroup.memory)</span>
+                <span className="text-blue-400">142 MB / 512 MB (27%)</span>
+              </div>
+              <div className="h-1.5 w-full bg-zinc-800 rounded-full overflow-hidden">
+                <div className="h-full bg-blue-500 rounded-full w-[27%]" />
+              </div>
+            </div>
 
-      {/* Pager Navigation */}
-      <div className="flex items-center justify-between rounded-xl border border-zinc-800 bg-[#121215] p-5">
-        <Link
-          href="/features/scanner"
-          className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-300 transition-colors hover:text-white hover:border-zinc-700"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          <span>01. AST Scanner</span>
-        </Link>
-        <Link
-          href="/features/remediation"
-          className="inline-flex items-center gap-1.5 rounded-md bg-zinc-100 px-4 py-2 text-xs font-semibold text-zinc-950 transition-colors hover:bg-white"
-        >
-          <span>03. AI Remediation</span>
-          <ArrowRight className="h-3.5 w-3.5" />
-        </Link>
-      </div>
-    </div>
+            <div>
+              <div className="flex justify-between text-[11px] mb-1">
+                <span className="text-zinc-400">CPU Throttling (cpu.cfs_quota_us)</span>
+                <span className="text-emerald-400">1.0 vCPU (0 throttle events)</span>
+              </div>
+              <div className="h-1.5 w-full bg-zinc-800 rounded-full overflow-hidden">
+                <div className="h-full bg-emerald-500 rounded-full w-[18%]" />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex justify-between text-[11px] mb-1">
+                <span className="text-zinc-400">Process Count (pids.current)</span>
+                <span className="text-zinc-300">18 / 100 PIDs</span>
+              </div>
+              <div className="h-1.5 w-full bg-zinc-800 rounded-full overflow-hidden">
+                <div className="h-full bg-zinc-400 rounded-full w-[18%]" />
+              </div>
+            </div>
+          </div>
+          <p className="text-[11px] text-zinc-400">
+            Network Egress: <span className="text-emerald-400">HOST-ISOLATED</span> | Root FS: <span className="text-emerald-400">READ-ONLY</span>
+          </p>
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <InteractiveFeatureWorkbench
+      phaseNumber="02"
+      phaseBadge="PHASE 02 • EPHEMERAL DOCKER RUNTIME"
+      accentColor="blue"
+      title="Isolated Ephemeral Sandboxes"
+      description="Every Git revision is spun up in an isolated, resource-capped Docker container. AgentCloud runs automated unit and integration smoke tests while multiplexing live ANSI stdout and stderr streams over real-time Server-Sent Events."
+      steps={steps}
+      tabs={tabs}
+      quickSpecs={quickSpecs}
+      prevLink={{
+        title: "01. AST Scanner",
+        href: "/features/scanner",
+      }}
+      nextLink={{
+        title: "03. AI Remediation",
+        href: "/features/remediation",
+      }}
+    />
   );
 }
-
