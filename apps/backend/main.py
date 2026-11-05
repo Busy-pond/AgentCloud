@@ -7,7 +7,8 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlencode
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
@@ -55,6 +56,21 @@ logger = logging.getLogger("agentcloud.backend.main")
 STATE_COOKIE = "agentcloud_oauth_state"
 
 app = FastAPI(title="AgentCloud Backend")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:8501",
+        "http://127.0.0.1:8501",
+        "https://agentcloud.kiitroboticsociety.in",
+    ],
+    allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:[0-9]+)?",
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 app.include_router(deployment_router)
 app.include_router(sandbox_router)
 app.include_router(auth_router)

@@ -18,6 +18,7 @@ import {
 } from "@/lib/api/types";
 import { deploymentsApi } from "@/lib/api/deploymentsApi";
 import GitDiffStudio from "@/components/remediation/GitDiffStudio";
+import { RemediationOrbitStudio } from "@/components/services/RemediationOrbitStudio";
 
 interface RemediationAgentViewProps {
   deploymentId: string;
@@ -249,6 +250,9 @@ export default function RemediationAgentView({
           </div>
         </div>
       </div>
+
+      {/* Animated 9-Tool Gemini Orbit & 15-Step Execution Tape */}
+      <RemediationOrbitStudio compact />
 
       {/* Main Grid: Git Diff Studio on Top/Right + Agent Audit Stream on Left */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">

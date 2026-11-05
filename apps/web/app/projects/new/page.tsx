@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import Navbar from "@/components/layout/Navbar";
 import RepositoryPickerSkeleton from "@/components/skeletons/RepositoryPickerSkeleton";
+import { GithubHandshakeWire } from "@/components/services/GithubHandshakeWire";
 import { projectsApi } from "@/lib/api/projectsApi";
 import { deploymentsApi } from "@/lib/api/deploymentsApi";
 import { RepositoryOption } from "@/lib/api/types";
@@ -194,7 +195,9 @@ export default function NewProjectPage() {
 
         {/* Step 1: Repository Selection */}
         {step === 1 && (
-          <div className="mt-5 rounded-lg border border-zinc-800 bg-[#121215] p-5">
+          <div className="mt-5 space-y-5">
+            <GithubHandshakeWire compact />
+            <div className="rounded-lg border border-zinc-800 bg-[#121215] p-5">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-3">
               <div>
                 <h2 className="text-sm font-semibold text-zinc-100">
@@ -322,6 +325,7 @@ export default function NewProjectPage() {
                 <span>Continue</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
+            </div>
             </div>
           </div>
         )}

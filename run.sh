@@ -52,6 +52,9 @@ until docker exec agentcloud-postgres-1 pg_isready -U agentcloud -d agentcloud >
 done
 echo "PostgreSQL is ready."
 
+# Ensure role credentials in persistent volume match the configured environment
+docker exec agentcloud-postgres-1 psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "ALTER USER $POSTGRES_USER WITH PASSWORD '$POSTGRES_PASSWORD';" >/dev/null 2>&1 || true
+
 # 2. Run Database Migrations
 echo "[2/4] Running Alembic database migrations..."
 "$PROJECT_ROOT/.venv/bin/alembic" upgrade head

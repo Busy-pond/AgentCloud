@@ -1,24 +1,40 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { Suspense, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { ArrowRight, Check, Eye, EyeOff } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { ArrowRight, Check, Eye, EyeOff, AlertCircle } from "lucide-react";
+import { authApi } from "@/lib/api/authApi";
 
-export default function LoginPage() {
+function LoginContent() {
+  const searchParams = useSearchParams();
+  const nextParam = searchParams.get("next");
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setLoading(true);
-    setTimeout(() => {
-      setMessage("Login credentials accepted. Redirecting to workspace...");
+    setError("");
+    setMessage("");
+
+    try {
+      await authApi.login({ email, password });
+      setMessage("Authenticated successfully. Redirecting to workspace...");
+      const destination = nextParam || "/projects";
+      setTimeout(() => {
+        window.location.href = destination;
+      }, 400);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Invalid email or password. Please verify your credentials.";
+      setError(msg);
       setLoading(false);
-      window.location.href = "/projects";
-    }, 700);
+    }
   }
 
   return (
@@ -91,9 +107,17 @@ export default function LoginPage() {
               </p>
             </div>
 
+            {error && (
+              <div className="mb-5 flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                <span>{error}</span>
+              </div>
+            )}
+
             {message && (
-              <div className="mb-6 rounded-xl border border-zinc-700 bg-zinc-900/90 p-3.5 text-xs text-zinc-200">
-                {message}
+              <div className="mb-5 flex items-center gap-2 rounded-xl border border-zinc-700 bg-zinc-900/90 p-3 text-xs text-zinc-200">
+                <Check className="h-4 w-4 shrink-0 text-emerald-400" />
+                <span>{message}</span>
               </div>
             )}
 
@@ -194,5 +218,13 @@ export default function LoginPage() {
         </div>
       </div>
     </main>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-[#09090b]" />}>
+      <LoginContent />
+    </Suspense>
   );
 }

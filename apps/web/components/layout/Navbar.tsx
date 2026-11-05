@@ -27,6 +27,7 @@ const navItems = [
 
 const quickJumpCommands = [
   { label: "All Projects Catalog", href: "/projects", category: "Navigation", icon: FolderGit2 },
+  { label: "Interactive Services Architecture Map", href: "/services", category: "Platform", icon: ShieldCheck },
   { label: "Deploy New Repository", href: "/projects/new", category: "Actions", icon: Plus },
   { label: "Live Server & Component Telemetry", href: "/metrics", category: "Platform", icon: Activity },
   { label: "System & Sandbox Admin", href: "/admin", category: "Platform", icon: Activity },
@@ -135,11 +136,10 @@ function NavbarContent() {
                   <Link
                     key={item.href}
                     href={item.href}
-                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                      active
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${active
                         ? "bg-zinc-900 text-zinc-100"
                         : "text-zinc-400 hover:bg-zinc-900/60 hover:text-zinc-200"
-                    }`}
+                      }`}
                   >
                     {item.label}
                   </Link>
@@ -249,7 +249,7 @@ function NavbarContent() {
   );
 }
 
-export default function Navbar() {
+export function Navbar() {
   return (
     <Suspense
       fallback={
@@ -260,3 +260,5 @@ export default function Navbar() {
     </Suspense>
   );
 }
+
+export default Navbar;

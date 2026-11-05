@@ -150,6 +150,17 @@
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
+  /* Autofill dark styling override to eliminate bright white browser autofill */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover, 
+  input:-webkit-autofill:focus,
+  input:-webkit-autofill:active {
+    -webkit-text-fill-color: #fafafa !important;
+    -webkit-box-shadow: 0 0 0px 1000px #09090b inset !important;
+    caret-color: #fafafa !important;
+    transition: background-color 5000s ease-in-out 0s;
+  }
+
   html {
     @apply font-sans;
     scroll-behavior: smooth;
@@ -230,3 +241,135 @@
 .animate-shimmer-wave {
   animation: shimmerWave 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
+
+/* ============================================================================
+   AgentCloud Animated Service Assets (Ported from Demo HTML to Dark-Zinc Theme)
+   ============================================================================ */
+
+@keyframes serviceWireTravel {
+  0% {
+    left: 0;
+  }
+  100% {
+    left: calc(100% - 10px);
+  }
+}
+
+@keyframes serviceFlow {
+  0% {
+    stroke-dashoffset: 24;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes serviceBeam {
+  0% {
+    stroke-dashoffset: 220;
+    opacity: 0.4;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes serviceBreathe {
+  0%, 100% {
+    r: 58;
+    opacity: 0.5;
+  }
+  50% {
+    r: 68;
+    opacity: 0.9;
+  }
+}
+
+@keyframes servicePing {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.9;
+  }
+  70% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+}
+
+@keyframes serviceStripes {
+  0% {
+    background-position: 0 0;
+  }
+  100% {
+    background-position: 28px 0;
+  }
+}
+
+@keyframes serviceConfettiFall {
+  0% {
+    transform: translateY(-20px) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(340px) rotate(520deg);
+    opacity: 0;
+  }
+}
+
+@keyframes serviceSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-service-wire {
+  animation: serviceWireTravel 1.6s ease-in-out infinite alternate;
+}
+
+.animate-service-flow {
+  stroke-dasharray: 6 6;
+  animation: serviceFlow 0.6s linear infinite;
+}
+
+.animate-service-beam {
+  stroke-dasharray: 220;
+  animation: serviceBeam 0.5s ease-out forwards;
+}
+
+.animate-service-breathe {
+  animation: serviceBreathe 2.4s ease-in-out infinite;
+}
+
+.animate-service-ping {
+  animation: servicePing 1.6s ease-out infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+
+.animate-service-scan {
+  stroke-dasharray: 30 160;
+  animation: serviceSpin 1.1s linear infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+
+.animate-service-stripes {
+  background: repeating-linear-gradient(
+    45deg,
+    #10b981,
+    #10b981 6px,
+    #34d399 6px,
+    #34d399 12px
+  );
+  animation: serviceStripes 1.2s linear infinite;
+}
+
+.animate-service-confetti {
+  animation: serviceConfettiFall 2.6s ease-out forwards;
+}
+
