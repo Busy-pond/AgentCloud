@@ -16,6 +16,7 @@ import {
 import StatusBadge from "@/components/ui/StatusBadge";
 import PipelineStageStepper from "@/components/deployment/PipelineStageStepper";
 import GatekeeperModal from "@/components/deployment/GatekeeperModal";
+import { SystemTopologyMap } from "@/components/services/SystemTopologyMap";
 import { DeploymentRecord, DeploymentState, Project } from "@/lib/api/types";
 
 interface ProjectWorkspaceHeaderProps {
@@ -36,6 +37,7 @@ export default function ProjectWorkspaceHeader({
   onRefresh,
 }: ProjectWorkspaceHeaderProps) {
   const [gateModalOpen, setGateModalOpen] = useState(false);
+  const [showTopologyStrip, setShowTopologyStrip] = useState(false);
 
   const currentState: DeploymentState =
     overrideState || deployment?.state || project?.state || "RUNNING";
@@ -121,6 +123,15 @@ export default function ProjectWorkspaceHeader({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => setShowTopologyStrip((v) => !v)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-zinc-800 bg-[#121215] px-3 text-xs font-mono text-zinc-300 transition-colors hover:border-zinc-700 hover:bg-zinc-900"
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            <span>{showTopologyStrip ? "Hide Service Map" : "Live Service Map"}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setGateModalOpen(true)}
             className="inline-flex h-8 items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 text-xs font-medium text-amber-300 transition-colors hover:bg-amber-500/20"
           >
@@ -155,6 +166,13 @@ export default function ProjectWorkspaceHeader({
           onOpenGateModal={() => setGateModalOpen(true)}
         />
       </div>
+
+      {/* Collapsible Live Service Packet Topology Strip */}
+      {showTopologyStrip && (
+        <div className="mt-4">
+          <SystemTopologyMap variant="strip" />
+        </div>
+      )}
 
       {/* Navigation Tabs */}
       <div className="mt-5 flex flex-wrap items-center gap-1">

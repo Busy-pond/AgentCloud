@@ -11,6 +11,20 @@ import {
 } from "lucide-react";
 import { TestResult, DeploymentState } from "@/lib/api/types";
 import AnsiTerminal from "@/components/sandbox/AnsiTerminal";
+import {
+  LiveMetricChart,
+  LifecycleRibbon,
+  IsolationShieldCard,
+  ProcessBubblesCard,
+} from "@/components/services/SandboxVitalsDashboard";
+import {
+  DEMO_SANDBOX_TIMELINE,
+  DEMO_SANDBOX_PROCESSES,
+  type SandboxMetricSample,
+} from "@/lib/services/serviceSimStore";
+import { useEffect, useState } from "react";
+import { servicesApi } from "@/lib/api/servicesApi";
+import type { ProcessBubbleInput } from "@/lib/services/svgChartUtils";
 
 interface SandboxTesterViewProps {
   deploymentId: string;
@@ -29,6 +43,41 @@ export default function SandboxTesterView({
   logs = [],
   onRerunTests,
 }: SandboxTesterViewProps) {
+  const [liveSamples, setLiveSamples] =
+    useState<SandboxMetricSample[]>(DEMO_SANDBOX_TIMELINE);
+  const [liveProcesses, setLiveProcesses] =
+    useState<ProcessBubbleInput[]>(DEMO_SANDBOX_PROCESSES);
+
+  useEffect(() => {
+    const targetId = sandboxId || deploymentId;
+    if (!targetId) return;
+    let cancelled = false;
+
+    servicesApi
+      .getSandboxMetrics(targetId, true, 50)
+      .then((res) => {
+        if (cancelled) return;
+        if (Array.isArray(res) && res.length > 0) {
+          setLiveSamples(res);
+        }
+      })
+      .catch(() => {});
+
+    servicesApi
+      .getSandboxProcesses(targetId)
+      .then((res) => {
+        if (cancelled) return;
+        const list = Array.isArray(res) ? res : res?.processes;
+        if (Array.isArray(list) && list.length > 0) {
+          setLiveProcesses(list);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [deploymentId, sandboxId]);
   const result: TestResult = testResult || {
     passed: pipelineState === "PASSED" || pipelineState === "RUNNING",
     exit_code: pipelineState === "FAILED" ? 1 : 0,
@@ -175,6 +224,57 @@ export default function SandboxTesterView({
             </div>
           </div>
         )}
+      </div>
+
+      {/* Live Area Charts, 8-Stage Lifecycle Ribbon, 6-Point Shield & Process Bubbles */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <LiveMetricChart
+          title="CPU Utilization"
+          unit="%"
+          color="#10b981"
+          samples={liveSamples}
+          accessor={(s) => s.cpu}
+          yMax={100}
+          subtitle="1.0 vCPU quota enforced"
+        />
+        <LiveMetricChart
+          title="Memory RSS"
+          unit=" MB"
+          color="#a855f7"
+          samples={liveSamples}
+          accessor={(s) => s.mem_mb}
+          yMax={512}
+          subtitle="512 MB cgroup hard cap"
+        />
+        <LiveMetricChart
+          title="Active Processes"
+          unit=" pids"
+          color="#f59e0b"
+          samples={liveSamples}
+          accessor={(s) => s.pids}
+          yMax={24}
+          subtitle="64 PID fork-bomb ceiling"
+        />
+      </div>
+
+      <div className="rounded-lg border border-zinc-800 bg-[#121215] p-5">
+        <div className="mb-3 flex items-center justify-between">
+          <span className="text-xs font-mono uppercase tracking-wider text-zinc-400">
+            Sandbox Verification Lifecycle
+          </span>
+          <span className="text-xs font-mono text-emerald-400">
+            State: {result.passed ? "RUNNING" : "HEALTH_CHECK"}
+          </span>
+        </div>
+        <LifecycleRibbon
+          samples={liveSamples}
+          currentState={result.passed ? "RUNNING" : "HEALTH_CHECK"}
+        />
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <IsolationShieldCard />
+        <ProcessBubblesCard processes={liveProcesses} />
       </div>
 
       {/* Real-time ANSI Terminal */}

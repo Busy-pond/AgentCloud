@@ -26,6 +26,16 @@ export default function PublicNavbar() {
 
           <nav className="hidden items-center gap-1 md:flex">
             <Link
+              href="/services"
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                pathname === "/services"
+                  ? "text-zinc-100 font-semibold"
+                  : "text-zinc-400 hover:text-zinc-100"
+              }`}
+            >
+              Services Map
+            </Link>
+            <Link
               href="/features/scanner"
               className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 pathname?.startsWith("/features")

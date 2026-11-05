@@ -20,12 +20,14 @@ import {
 
 const navItems = [
   { label: "Projects", href: "/projects" },
+  { label: "Services Map", href: "/services" },
   { label: "Admin", href: "/admin" },
   { label: "Docs", href: "/about" },
 ];
 
 const quickJumpCommands = [
   { label: "All Projects Catalog", href: "/projects", category: "Navigation", icon: FolderGit2 },
+  { label: "Interactive Services Architecture Map", href: "/services", category: "Platform", icon: ShieldCheck },
   { label: "Deploy New Repository", href: "/projects/new", category: "Actions", icon: Plus },
   { label: "System & Sandbox Telemetry", href: "/admin", category: "Platform", icon: Activity },
   { label: "Architecture & Documentation", href: "/about", category: "Platform", icon: BookOpen },
@@ -247,7 +249,7 @@ function NavbarContent() {
   );
 }
 
-export default function Navbar() {
+export function Navbar() {
   return (
     <Suspense
       fallback={
@@ -258,3 +260,5 @@ export default function Navbar() {
     </Suspense>
   );
 }
+
+export default Navbar;
