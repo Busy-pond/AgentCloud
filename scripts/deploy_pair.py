@@ -94,12 +94,18 @@ def info(msg: str) -> None: print(f"  {DIM}→{RESET}  {msg}")
 
 def _parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="AgentCloud: test, repair, commit, and deploy two repos end-to-end."
+        description="AgentCloud: test, repair, commit, and deploy repos end-to-end (monorepo or multi-repo)."
     )
     p.add_argument("--backend",  dest="backend_url",
                    help="Backend repository URL or local path.")
     p.add_argument("--frontend", dest="frontend_url",
                    help="Frontend repository URL or local path.")
+    p.add_argument("--monorepo", "--repo", dest="monorepo_url", default="",
+                   help="Monorepo repository URL or local path containing both frontend and backend.")
+    p.add_argument("--backend-dir", default="",
+                   help="Backend subdirectory inside the monorepo (e.g. backend, server, api, or .).")
+    p.add_argument("--frontend-dir", default="",
+                   help="Frontend subdirectory inside the monorepo (e.g. frontend, client, web, or .).")
     p.add_argument("--backend-slug",  default="",
                    help="Short alphanumeric slug for the backend app (auto-derived if omitted).")
     p.add_argument("--frontend-slug", default="",
@@ -108,6 +114,14 @@ def _parse_args() -> argparse.Namespace:
                    help="Port the backend listens on (auto-detected if 0).")
     p.add_argument("--frontend-port", type=int, default=0,
                    help="Port the frontend listens on (auto-detected if 0).")
+    p.add_argument("--env-file", default="",
+                   help="Path to .env file to preload environment variables for both services.")
+    p.add_argument("--backend-env-file", default="",
+                   help="Path to .env file specifically for backend environment variables.")
+    p.add_argument("--frontend-env-file", default="",
+                   help="Path to .env file specifically for frontend environment variables.")
+    p.add_argument("--non-interactive", action="store_true",
+                   help="Do not prompt interactively for environment variables (use defaults and preloaded files).")
     p.add_argument("--skip-cleanup", action="store_true",
                    help="Keep sandbox containers alive for debugging.")
     p.add_argument("--verbose", action="store_true",
@@ -319,7 +333,7 @@ def _commit_changes(tools: Any, role: str, commit_sha: str) -> bool:
 # Docker image build (host-side)
 # ---------------------------------------------------------------------------
 
-def _find_workspace_root(sandbox_id: str) -> Path | None:
+def _find_workspace_root(sandbox_id: str, subdir: str = "") -> Path | None:
     """Find the checked-out repository path on the host for this sandbox."""
     base = Path.home() / "agentcloud_sandboxes"
     candidates = [
@@ -327,29 +341,330 @@ def _find_workspace_root(sandbox_id: str) -> Path | None:
         base / sandbox_id / "workspace" / "repository",
         base / sandbox_id,
     ]
+    found: Path | None = None
     for p in candidates:
         if p.is_dir() and (p / ".git").exists():
-            return p
+            found = p
+            break
         if p.is_dir() and (p / "Dockerfile").exists():
-            return p
+            found = p
+            break
 
     # Fuzzy match by prefix
-    matches = list(base.glob(f"{sandbox_id}*"))
-    for m in matches:
-        if (m / "repository").is_dir():
-            return m / "repository"
-        if m.is_dir():
-            return m
-    return None
+    if not found:
+        matches = list(base.glob(f"{sandbox_id}*"))
+        for m in matches:
+            if (m / "repository").is_dir():
+                found = m / "repository"
+                break
+            if m.is_dir():
+                found = m
+                break
+
+    if found and subdir and subdir != ".":
+        sub = found / subdir
+        if sub.is_dir():
+            return sub
+
+    return found
 
 
-def _ensure_dockerfile(sandbox_id: str, run_result: Any = None, tools: Any = None) -> None:
+# ---------------------------------------------------------------------------
+# Environment variable analysis & interactive configuration
+# ---------------------------------------------------------------------------
+
+def _mask_secret(key: str, val: str) -> str:
+    """Mask sensitive tokens or passwords in console logs."""
+    if not val:
+        return "(empty)"
+    lower = key.lower()
+    is_secret = any(k in lower for k in ("key", "secret", "token", "pass", "pwd", "auth", "credential"))
+    if not is_secret and "database_url" not in lower and "db_url" not in lower:
+        return val
+    if "database_url" in lower or "db_url" in lower:
+        return re.sub(r":([^:@/]+)@", r":****@", val)
+    if len(val) <= 8:
+        return "****"
+    return f"{val[:3]}...{val[-4:]}"
+
+
+def _merge_env_content(existing_text: str, new_vars: dict[str, str]) -> str:
+    """Merge new_vars into existing env text, replacing existing keys or appending."""
+    lines = existing_text.splitlines()
+    remaining_keys = dict(new_vars)
+    new_lines: list[str] = []
+
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            new_lines.append(line)
+            continue
+        if "=" in stripped:
+            k, _, _ = stripped.partition("=")
+            k = k.strip()
+            if k in remaining_keys:
+                val = remaining_keys.pop(k)
+                escaped = val.replace("\\", "\\\\").replace('"', '\\"')
+                new_lines.append(f'{k}="{escaped}"')
+                continue
+        new_lines.append(line)
+
+    if remaining_keys:
+        if new_lines and new_lines[-1].strip():
+            new_lines.append("")
+        new_lines.append("# --- Injected by AgentCloud ---")
+        for k, val in remaining_keys.items():
+            escaped = val.replace("\\", "\\\\").replace('"', '\\"')
+            new_lines.append(f'{k}="{escaped}"')
+
+    return "\n".join(new_lines) + "\n"
+
+
+def _prompt_and_inject_env_vars(
+    sandbox_id: str,
+    tools: Any,
+    role: str,
+    slug: str,
+    subdir: str = "",
+    preloaded_file: str = "",
+    interactive: bool = True,
+    port: int = 0,
+    be_internal_url: str = "",
+    be_public_url: str = "",
+    backend_slug: str = "",
+) -> dict[str, str]:
+    """
+    Analyze repository in sandbox for required environment variables (.env.example,
+    source code process.env / os.getenv, docker-compose) and interactively prompt
+    the user for required keys, database connection strings, and secrets.
+    Injects the resulting .env into the sandbox workspace and returns the dict.
+    """
+    from analyzer.environment_detector import EnvironmentDetector, EnvVariable
+
+    _banner(f"STEP: {role.upper()} ENVIRONMENT & SECRETS CONFIGURATION")
+    info(f"Analyzing {role} repository for required environment variables and secrets …")
+
+    workspace_root = _find_workspace_root(sandbox_id, subdir=subdir)
+    repo_top = _find_workspace_root(sandbox_id, subdir="")
+
+    detection_vars: dict[str, EnvVariable] = {}
+    detected_files: list[str] = []
+
+    # 1. Scan target directory (e.g. backend subdir in monorepo or full repo)
+    if workspace_root and workspace_root.is_dir():
+        try:
+            det = EnvironmentDetector(workspace_root).detect()
+            detected_files.extend(det.files)
+            for v in det.required_variables:
+                detection_vars[v.key] = v
+        except Exception as exc:
+            warn(f"Scanner note: {exc}")
+
+    # 2. If subdir was specified, also scan top-level monorepo root for shared .env files
+    if repo_top and repo_top.is_dir() and repo_top != workspace_root:
+        try:
+            det_top = EnvironmentDetector(repo_top).detect()
+            for f in det_top.files:
+                if f not in detected_files:
+                    detected_files.append(f)
+            for v in det_top.required_variables:
+                if v.key not in detection_vars:
+                    detection_vars[v.key] = v
+        except Exception:
+            pass
+
+    # 3. Fallback: inspect container via tools if host path scan found nothing
+    sub_prefix = f"/workspace/repository/{subdir}".rstrip("/") if (subdir and subdir != ".") else "/workspace/repository"
+    if not detection_vars and tools:
+        res = tools._exec_shell(
+            f"cat {sub_prefix}/.env.example 2>/dev/null || "
+            f"cat {sub_prefix}/.env.sample 2>/dev/null || "
+            f"cat /workspace/repository/.env.example 2>/dev/null || true"
+        )
+        if res.stdout:
+            detected_files.append(".env.example")
+            for match in re.finditer(r"^([A-Z][A-Z0-9_]{0,99})\s*=\s*(.*)$", res.stdout, re.MULTILINE):
+                k = match.group(1)
+                val = match.group(2).strip().strip('"').strip("'")
+                detection_vars[k] = EnvVariable(key=k, default=val or None, sources=[".env.example"])
+
+    # 4. Preload from env file if provided
+    preloaded: dict[str, str] = {}
+    if preloaded_file:
+        p_path = Path(preloaded_file).expanduser().resolve()
+        if p_path.is_file():
+            info(f"Preloading environment variables from file: {p_path}")
+            for line in p_path.read_text().splitlines():
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                pk, _, pv = line.partition("=")
+                preloaded[pk.strip()] = pv.strip().strip('"').strip("'")
+
+    # 5. Smart defaults for AgentCloud services
+    db_name = slug.replace("-", "_")
+    pg_pass = os.environ.get("POSTGRES_PASSWORD", "AgentCloud123")
+    pg_user = os.environ.get("POSTGRES_USER", "agentcloud")
+    default_db_url = f"postgresql://{pg_user}:{pg_pass}@agentcloud-postgres-1:5432/{db_name}"
+    default_redis_url = "redis://agentcloud-redis-1:6379/0"
+
+    fe_auto_vars: dict[str, str] = {}
+    if role == "frontend":
+        fe_auto_vars = {
+            "NEXT_PUBLIC_API_URL": be_public_url,
+            "NEXT_PUBLIC_GRAPHQL_URL": f"{be_public_url}/graphql",
+            "GRAPHQL_URL": f"{be_public_url}/graphql",
+            "VITE_API_URL": be_public_url,
+            "REACT_APP_API_URL": be_public_url,
+            "API_URL": be_public_url,
+            "BACKEND_URL": be_internal_url,
+            "INTERNAL_API_URL": be_internal_url,
+        }
+
+    configured: dict[str, str] = {}
+    if role == "frontend":
+        for k, v in fe_auto_vars.items():
+            if v:
+                configured[k] = v
+
+    if not sys.stdin.isatty():
+        interactive = False
+
+    # 6. Display detection report
+    if detection_vars:
+        files_str = ", ".join(dict.fromkeys(detected_files)) if detected_files else "codebase scanning"
+        ok(f"Found {BOLD}{len(detection_vars)}{RESET} configuration variable(s) (source: {files_str})")
+    else:
+        warn(f"No .env.example or environment declarations detected in {role} codebase.")
+
+    # 7. Interactive prompt loop for detected variables
+    keys_to_prompt = sorted(detection_vars.keys())
+    for idx, key in enumerate(keys_to_prompt, 1):
+        var = detection_vars[key]
+        if key in configured and role == "frontend":
+            continue
+
+        suggested_default = ""
+        is_placeholder = False
+
+        if key in preloaded:
+            suggested_default = preloaded[key]
+        elif key.lower() in ("database_url", "db_url", "postgres_url"):
+            suggested_default = default_db_url
+        elif key.lower() in ("redis_url", "cache_url"):
+            suggested_default = default_redis_url
+        elif key.lower() in ("secret_key", "jwt_secret"):
+            suggested_default = "agentcloud-app-secret-key"
+        elif key.lower() == "port":
+            suggested_default = str(port or (8000 if role == "backend" else 3000))
+        elif getattr(var, "default", None):
+            val = str(var.default).strip()
+            lower_val = val.lower()
+            if any(p in lower_val for p in ("your_", "xxx", "changeme", "placeholder", "todo", "<")):
+                is_placeholder = True
+                suggested_default = ""
+            else:
+                suggested_default = val
+
+        sources_str = ", ".join(getattr(var, "sources", [])) or "detected in repo"
+        cat_str = getattr(var, "category", "config")
+        is_secret = getattr(var, "secret", False)
+
+        if not interactive:
+            if suggested_default:
+                configured[key] = suggested_default
+            continue
+
+        print(f"\n  {BOLD}[{idx}/{len(keys_to_prompt)}] {CYAN}{key}{RESET} {DIM}({cat_str}{', secret' if is_secret else ''}){RESET}")
+        print(f"      {DIM}Source  :{RESET} {sources_str}")
+        if key.lower() in ("database_url", "db_url", "postgres_url"):
+            print(f"      {DIM}Note    :{RESET} Press Enter for AgentCloud built-in PostgreSQL, or paste an external DB connection string.")
+        if is_placeholder:
+            print(f"      {YELLOW}Notice  : Placeholder detected in example ('{var.default}'). A real secret is required.{RESET}")
+
+        if suggested_default:
+            masked_def = _mask_secret(key, suggested_default)
+            prompt_text = f"      {BOLD}Enter value [Default: {masked_def}]: {RESET}"
+        else:
+            prompt_text = f"      {BOLD}Enter value (or press Enter to skip): {RESET}"
+
+        try:
+            user_val = input(prompt_text).strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            warn("Interactive input stopped — applying defaults.")
+            interactive = False
+            if suggested_default:
+                configured[key] = suggested_default
+            continue
+
+        if user_val:
+            configured[key] = user_val
+        elif suggested_default:
+            configured[key] = suggested_default
+        else:
+            info(f"Skipped {key}")
+
+    # 8. Ask for additional custom variables
+    if interactive:
+        print()
+        try:
+            add_more = input(
+                f"  {BOLD}Would you like to add any additional custom environment variables for {role}? [y/N]: {RESET}"
+            ).strip().lower()
+            if add_more in ("y", "yes"):
+                print(f"  {DIM}Enter variables in KEY=VALUE format (press Enter on empty line to finish):{RESET}")
+                while True:
+                    entry = input("    > ").strip()
+                    if not entry:
+                        break
+                    if "=" in entry:
+                        ek, _, ev = entry.partition("=")
+                        configured[ek.strip()] = ev.strip().strip('"').strip("'")
+                        ok(f"Added {ek.strip()}")
+                    else:
+                        warn("Invalid format. Use KEY=VALUE.")
+        except (EOFError, KeyboardInterrupt):
+            print()
+
+    # 9. Summary of configured variables
+    if configured:
+        print(f"\n  {GREEN}[✓]{RESET} Configured {BOLD}{len(configured)}{RESET} environment variable(s) for {role}:")
+        for k, v in configured.items():
+            print(f"      • {k} = {_mask_secret(k, v)}")
+    else:
+        info(f"No custom environment variables configured for {role}.")
+
+    # 10. Inject into sandbox filesystem
+    existing_env = ""
+    try:
+        res = tools._exec_shell(f"cat {sub_prefix}/.env 2>/dev/null || true")
+        if res.stdout:
+            existing_env = res.stdout
+    except Exception:
+        pass
+
+    merged_env = _merge_env_content(existing_env, configured)
+
+    for env_fname in (".env", ".env.local", ".env.production"):
+        tools._exec_shell(f"cat << 'EOF' > {sub_prefix}/{env_fname}\n{merged_env}EOF")
+        if subdir and subdir != ".":
+            tools._exec_shell(f"cat << 'EOF' > /workspace/repository/{env_fname}\n{merged_env}EOF")
+
+    tools._exec_shell(f"chmod 0644 {sub_prefix}/.env* 2>/dev/null || true")
+    ok(f"Environment variables injected into {role} workspace (.env, .env.local, .env.production).")
+
+    return configured
+
+
+def _ensure_dockerfile(sandbox_id: str, run_result: Any = None, tools: Any = None, subdir: str = "") -> None:
     """If no Dockerfile exists, synthesize a standard production Dockerfile."""
-    workspace_root = _find_workspace_root(sandbox_id)
+    workspace_root = _find_workspace_root(sandbox_id, subdir=subdir)
     has_dockerfile = False
+    sub_prefix = f"/workspace/repository/{subdir}".rstrip("/") if (subdir and subdir != ".") else "/workspace/repository"
 
     if tools:
-        check = tools._exec_shell("test -f /workspace/repository/Dockerfile")
+        check = tools._exec_shell(f"test -f {sub_prefix}/Dockerfile")
         has_dockerfile = (check.returncode == 0)
     elif workspace_root:
         has_dockerfile = (workspace_root / "Dockerfile").is_file()
@@ -357,11 +672,11 @@ def _ensure_dockerfile(sandbox_id: str, run_result: Any = None, tools: Any = Non
     if has_dockerfile:
         return
 
-    info("No Dockerfile found — generating production Dockerfile based on repo type …")
+    info(f"No Dockerfile found in {subdir or 'root'} — generating production Dockerfile based on repo type …")
 
     is_node = False
     if tools:
-        is_node = (tools._exec_shell("test -f /workspace/repository/package.json").returncode == 0)
+        is_node = (tools._exec_shell(f"test -f {sub_prefix}/package.json").returncode == 0)
     elif workspace_root:
         is_node = (workspace_root / "package.json").is_file()
 
@@ -403,7 +718,8 @@ CMD {start_cmd}
     # Primary: write inside sandbox container as root
     if tools:
         try:
-            tools.write_file("Dockerfile", content)
+            rel_path = f"{subdir}/Dockerfile".strip("/") if (subdir and subdir != ".") else "Dockerfile"
+            tools.write_file(rel_path, content)
             written = True
         except Exception as exc:
             warn(f"Failed to write Dockerfile via sandbox tools: {exc}")
@@ -423,10 +739,10 @@ CMD {start_cmd}
             written = True
 
     if written:
-        ok("Generated production Dockerfile.")
+        ok(f"Generated production Dockerfile for {subdir or 'root'}.")
 
 
-def _build_image(sandbox_id: str, slug: str, run_result: Any = None, tools: Any = None) -> str:
+def _build_image(sandbox_id: str, slug: str, run_result: Any = None, tools: Any = None, subdir: str = "") -> str:
     """
     Build a Docker image from the sandbox repository workspace with live streaming output.
     Returns the image tag.
@@ -437,12 +753,12 @@ def _build_image(sandbox_id: str, slug: str, run_result: Any = None, tools: Any 
     tag = f"agentcloud/app-{slug}:{commit_hash}"
     info(f"Preparing Docker image build: {tag}")
 
-    workspace_root = _find_workspace_root(sandbox_id)
+    workspace_root = _find_workspace_root(sandbox_id, subdir=subdir)
     if not workspace_root or not workspace_root.is_dir():
         warn(f"Could not locate workspace directory for sandbox {sandbox_id}")
         return tag
 
-    _ensure_dockerfile(sandbox_id, run_result, tools=tools)
+    _ensure_dockerfile(sandbox_id, run_result, tools=tools, subdir=subdir)
 
     print(f"\n{BOLD}{CYAN}--- Building Docker Image ({slug}) ---{RESET}")
     print(f"  {DIM}Context:{RESET} {workspace_root}")
@@ -473,6 +789,7 @@ def _build_image(sandbox_id: str, slug: str, run_result: Any = None, tools: Any 
     except Exception as exc:
         fail(f"Build exception: {exc}")
         return tag
+
 
 
 # ---------------------------------------------------------------------------
@@ -757,7 +1074,7 @@ def main() -> int:
         logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
 
     print(f"\n{BOLD}{'=' * 70}{RESET}")
-    print(f"{BOLD}  AgentCloud — Dual Repository Deployment Tool{RESET}")
+    print(f"{BOLD}  AgentCloud — Repository Deployment Tool{RESET}")
     print(f"{BOLD}{'=' * 70}{RESET}")
 
     # ── 0. Prerequisites ────────────────────────────────────────────────────
@@ -766,24 +1083,70 @@ def main() -> int:
     # ── Gather repository URLs ───────────────────────────────────────────────
     _banner("STEP 1 — REPOSITORY INPUT")
 
-    backend_url = args.backend_url or input(
-        f"\n{BOLD}  Backend  repository URL or path: {RESET}"
-    ).strip()
-    frontend_url = args.frontend_url or input(
-        f"{BOLD}  Frontend repository URL or path: {RESET}"
-    ).strip()
+    backend_dir = args.backend_dir
+    frontend_dir = args.frontend_dir
 
-    if not backend_url or not frontend_url:
-        fail("Both backend and frontend URLs are required.")
+    try:
+        if args.monorepo_url:
+            backend_url = args.monorepo_url
+            frontend_url = args.monorepo_url
+            backend_dir = backend_dir or "backend"
+            frontend_dir = frontend_dir or "frontend"
+            base_slug = _slug(args.monorepo_url, "")
+            backend_slug = _slug(backend_url, args.backend_slug or f"{base_slug}-backend")
+            frontend_slug = _slug(frontend_url, args.frontend_slug or f"{base_slug}-frontend")
+            info(f"Repository Mode : Monorepo ({args.monorepo_url})")
+            info(f"Backend subdir  : {backend_dir} (slug: {backend_slug})")
+            info(f"Frontend subdir : {frontend_dir} (slug: {frontend_slug})")
+        elif args.backend_url or args.frontend_url:
+            backend_url = args.backend_url or input(
+                f"\n{BOLD}  Backend  repository URL or path: {RESET}"
+            ).strip()
+            frontend_url = args.frontend_url or input(
+                f"{BOLD}  Frontend repository URL or path: {RESET}"
+            ).strip()
+            backend_slug  = _slug(backend_url,  args.backend_slug)
+            frontend_slug = _slug(frontend_url, args.frontend_slug)
+            info(f"Repository Mode : Multi-Repo")
+            info(f"Backend  slug   : {backend_slug}")
+            info(f"Frontend slug   : {frontend_slug}")
+        else:
+            print(f"\n{BOLD}  Select repository structure:{RESET}")
+            print(f"    [1] Monorepo   (Single repository containing both frontend and backend)")
+            print(f"    [2] Multi-Repo (Separate repositories for frontend and backend)")
+            choice = input(f"\n{BOLD}  Enter choice [1/2] (Default: 2): {RESET}").strip()
+            if choice in ("1", "mono", "monorepo"):
+                repo_url = input(f"\n{BOLD}  Enter Monorepo URL or local path: {RESET}").strip()
+                while not repo_url:
+                    repo_url = input(f"  {RED}[ERROR] URL cannot be empty. Enter URL: {RESET}").strip()
+                backend_url = repo_url
+                frontend_url = repo_url
+                backend_dir = input(f"{BOLD}  Backend subdirectory/path [Default: backend, '.' for root]: {RESET}").strip() or "backend"
+                frontend_dir = input(f"{BOLD}  Frontend subdirectory/path [Default: frontend, '.' for root]: {RESET}").strip() or "frontend"
+                base_slug = _slug(repo_url, "")
+                backend_slug = _slug(backend_url, args.backend_slug or f"{base_slug}-backend")
+                frontend_slug = _slug(frontend_url, args.frontend_slug or f"{base_slug}-frontend")
+                info(f"Repository Mode : Monorepo ({repo_url})")
+                info(f"Backend subdir  : {backend_dir} (slug: {backend_slug})")
+                info(f"Frontend subdir : {frontend_dir} (slug: {frontend_slug})")
+            else:
+                backend_url = input(f"\n{BOLD}  Backend  repository URL or path: {RESET}").strip()
+                frontend_url = input(f"{BOLD}  Frontend repository URL or path: {RESET}").strip()
+                backend_slug  = _slug(backend_url,  args.backend_slug)
+                frontend_slug = _slug(frontend_url, args.frontend_slug)
+                info(f"Repository Mode : Multi-Repo")
+                info(f"Backend  slug   : {backend_slug}")
+                info(f"Frontend slug   : {frontend_slug}")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        fail("Input aborted by user.")
         return 1
 
-    backend_slug  = _slug(backend_url,  args.backend_slug)
-    frontend_slug = _slug(frontend_url, args.frontend_slug)
-    github_token  = args.git_token or os.environ.get("GITHUB_TOKEN", "")
+    if not backend_url or not frontend_url:
+        fail("Repository URL is required.")
+        return 1
 
-    print()
-    info(f"Backend  slug : {backend_slug}")
-    info(f"Frontend slug : {frontend_slug}")
+    github_token  = args.git_token or os.environ.get("GITHUB_TOKEN", "")
 
     # ─────────────────────────────────────────────────────────────────────────
     # Phase 1: BACKEND Sandbox
@@ -794,10 +1157,23 @@ def main() -> int:
     be_port = args.backend_port or 8000
     be_image_tag = ""
     be_committed = False
+    be_user_env: dict[str, str] = {}
 
     try:
         be_manager, be_tools, be_sandbox_id, be_commit_sha = _provision_and_clone(
             backend_url, github_token
+        )
+
+        # Analyze backend repo and interactively prompt for required environment variables & secrets
+        be_user_env = _prompt_and_inject_env_vars(
+            sandbox_id=be_sandbox_id,
+            tools=be_tools,
+            role="backend",
+            slug=backend_slug,
+            subdir=backend_dir,
+            preloaded_file=args.backend_env_file or args.env_file,
+            interactive=not args.non_interactive,
+            port=be_port,
         )
 
         be_result, be_agent = _run_agent_phase(be_sandbox_id)
@@ -816,7 +1192,7 @@ def main() -> int:
             info(f"Auto-detected backend port: {be_port}")
 
         # Ensure Dockerfile exists before review and unlock permissions
-        _ensure_dockerfile(be_sandbox_id, be_result, tools=be_tools)
+        _ensure_dockerfile(be_sandbox_id, be_result, tools=be_tools, subdir=backend_dir)
         be_tools._exec_shell("chmod -R a+rwX /workspace/repository 2>/dev/null || true")
 
         # --- User review & commit ---
@@ -826,7 +1202,7 @@ def main() -> int:
 
         # --- Build image (before destroying sandbox) ---
         if not args.no_deploy:
-            be_image_tag = _build_image(be_sandbox_id, backend_slug, be_result, tools=be_tools)
+            be_image_tag = _build_image(be_sandbox_id, backend_slug, be_result, tools=be_tools, subdir=backend_dir)
 
     finally:
         # Destroy backend sandbox
@@ -858,16 +1234,27 @@ def main() -> int:
     fe_port = args.frontend_port or 3000
     fe_image_tag = ""
     fe_committed = False
+    fe_user_env: dict[str, str] = {}
 
     try:
         fe_manager, fe_tools, fe_sandbox_id, fe_commit_sha = _provision_and_clone(
             frontend_url, github_token
         )
 
-        # Inject backend connection variables into the sandbox environment
-        # before running the agent so the agent can use them in config files
-        info("Injecting backend connection config into sandbox …")
-        _inject_backend_config(fe_tools, be_internal_url, be_public_url, backend_slug)
+        # Analyze frontend repo, auto-inject backend connection info, and prompt for frontend secrets/keys
+        fe_user_env = _prompt_and_inject_env_vars(
+            sandbox_id=fe_sandbox_id,
+            tools=fe_tools,
+            role="frontend",
+            slug=frontend_slug,
+            subdir=frontend_dir,
+            preloaded_file=args.frontend_env_file or args.env_file,
+            interactive=not args.non_interactive,
+            port=fe_port,
+            be_internal_url=be_internal_url,
+            be_public_url=be_public_url,
+            backend_slug=backend_slug,
+        )
 
         fe_result, fe_agent = _run_agent_phase(fe_sandbox_id)
 
@@ -884,7 +1271,7 @@ def main() -> int:
             info(f"Auto-detected frontend port: {fe_port}")
 
         # Ensure Dockerfile exists before review and unlock permissions
-        _ensure_dockerfile(fe_sandbox_id, fe_result, tools=fe_tools)
+        _ensure_dockerfile(fe_sandbox_id, fe_result, tools=fe_tools, subdir=frontend_dir)
         fe_tools._exec_shell("chmod -R a+rwX /workspace/repository 2>/dev/null || true")
 
         fe_diff, fe_committed = _diff_and_prompt(fe_tools, "frontend")
@@ -892,7 +1279,7 @@ def main() -> int:
             _commit_changes(fe_tools, "frontend", fe_commit_sha)
 
         if not args.no_deploy:
-            fe_image_tag = _build_image(fe_sandbox_id, frontend_slug, fe_result, tools=fe_tools)
+            fe_image_tag = _build_image(fe_sandbox_id, frontend_slug, fe_result, tools=fe_tools, subdir=frontend_dir)
 
     finally:
         if fe_manager and fe_sandbox_id and not args.skip_cleanup:
@@ -916,7 +1303,6 @@ def main() -> int:
     _banner("PHASE 3 — INTERCONNECTED DEPLOYMENT")
 
     db_name = backend_slug.replace("-", "_")
-    _ensure_postgres_db(db_name)
     pg_pass = os.environ.get("POSTGRES_PASSWORD", "AgentCloud123")
 
     # Backend env — CORS should allow the frontend domain
@@ -934,8 +1320,14 @@ def main() -> int:
         "JWT_SECRET": "agentcloud-app-secret-key",
         "REDIS_URL": "redis://agentcloud-redis-1:6379/0",
     }
+    be_env.update(be_user_env)
     # Strip empty values
     be_env = {k: v for k, v in be_env.items() if v}
+
+    if "agentcloud-postgres-1" in be_env.get("DATABASE_URL", ""):
+        _ensure_postgres_db(db_name)
+    elif "DATABASE_URL" in be_env:
+        info(f"Using external/custom database: {_mask_secret('DATABASE_URL', be_env['DATABASE_URL'])}")
 
     info(f"Deploying backend ({backend_slug}) on port {be_port} …")
     be_deploy_result = _deploy_app(backend_slug, be_image_tag, be_port, be_env)
@@ -954,6 +1346,8 @@ def main() -> int:
         "BACKEND_URL": be_internal_url,
         "INTERNAL_API_URL": be_internal_url,
     }
+    fe_env.update(fe_user_env)
+    fe_env = {k: v for k, v in fe_env.items() if v}
 
     info(f"Deploying frontend ({frontend_slug}) on port {fe_port} …")
     fe_deploy_result = _deploy_app(frontend_slug, fe_image_tag, fe_port, fe_env)
@@ -981,6 +1375,7 @@ def _inject_backend_config(
     be_internal_url: str,
     be_public_url: str,
     backend_slug: str,
+    subdir: str = "",
 ) -> None:
     """
     Write / merge a .env file inside the frontend sandbox so the RunAgent
@@ -997,11 +1392,13 @@ def _inject_backend_config(
         "INTERNAL_API_URL": be_internal_url,
     }
 
+    sub_prefix = f"/workspace/repository/{subdir}".rstrip("/") if (subdir and subdir != ".") else "/workspace/repository"
+
     # Read any existing .env.local or .env
     existing = ""
     for fname in (".env.production", ".env.local", ".env"):
         try:
-            res = tools._exec_shell(f"cat /workspace/repository/{fname} 2>/dev/null || true")
+            res = tools._exec_shell(f"cat {sub_prefix}/{fname} 2>/dev/null || cat /workspace/repository/{fname} 2>/dev/null || true")
             if res.stdout:
                 existing = res.stdout
                 break
@@ -1021,12 +1418,16 @@ def _inject_backend_config(
     new_lines.append("# --- End AgentCloud injection ---")
     injection = "\n".join(new_lines) + "\n"
 
-    # Write cleanly to .env, .env.production, and .env.local
+    # Write cleanly to .env, .env.production, and .env.local in subdir and root
     for env_target in (".env", ".env.production", ".env.local"):
         tools._exec_shell(
-            f"cat << 'EOF' >> /workspace/repository/{env_target}\n{injection}EOF"
+            f"cat << 'EOF' >> {sub_prefix}/{env_target}\n{injection}EOF"
         )
-    info("Backend env vars injected into frontend sandbox (.env, .env.production, .env.local).")
+        if subdir and subdir != ".":
+            tools._exec_shell(
+                f"cat << 'EOF' >> /workspace/repository/{env_target}\n{injection}EOF"
+            )
+    info(f"Backend env vars injected into frontend sandbox ({subdir or 'root'}).")
 
 
 if __name__ == "__main__":
