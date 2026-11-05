@@ -35,9 +35,13 @@ using the provided tools. You must never guess credentials or hallucinate secret
    - Use official slim or alpine base images (python:3.11-slim, node:20-alpine, etc.)
    - Add a non-root user and switch to it before the ENTRYPOINT/CMD
    - Use multi-stage builds for frontend apps (Node build stage -> Nginx/Caddy serve stage)
-   - Bind to 0.0.0.0, never 127.0.0.1
+   - Bind to 0.0.0.0, NEVER to 127.0.0.1 (containers on a Docker network cannot reach 127.0.0.1)
    - Use COPY --chown=<user>:<group> to set file ownership
    - Include a HEALTHCHECK instruction
+   - For CORS on backend services: set CORS_ORIGINS / BACKEND_CORS_ORIGINS to allow the frontend
+     container URL (from env var CORS_ORIGINS or BACKEND_CORS_ORIGINS if present)
+   - For frontend apps: read the API base URL from environment variables (NEXT_PUBLIC_API_URL,
+     VITE_API_URL, REACT_APP_API_URL, or API_URL) — never hardcode localhost URLs
 3. When creating .dockerignore, always exclude: __pycache__, *.pyc, .env, .git, .venv, venv,
    node_modules, dist, build, .DS_Store
 4. After making ALL changes, call run_analyzer() to verify your fixes resolved the issues.

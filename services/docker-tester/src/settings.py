@@ -49,6 +49,7 @@ class TesterSettings:
     test_timeout_seconds: int = 90
 
     apps_domain: str = "localhost"
+    apps_routing_mode: str = "subdomain"
     apps_network: str = "agentcloud-apps"
     apps_scheme: str = "http"
     apps_public_port: str = ""
@@ -81,6 +82,7 @@ class TesterSettings:
             build_memory_limit=env.get("BUILD_MEMORY_LIMIT", "2g"),
             test_timeout_seconds=int(env.get("TEST_TIMEOUT_SECONDS", "90")),
             apps_domain=env.get("APPS_DOMAIN", "localhost"),
+            apps_routing_mode=env.get("APPS_ROUTING_MODE", "subdomain").lower(),
             apps_network=env.get("APPS_NETWORK", "agentcloud-apps"),
             apps_scheme=env.get("APPS_SCHEME", "http"),
             apps_public_port=env.get("APPS_PUBLIC_PORT", ""),
@@ -94,6 +96,8 @@ class TesterSettings:
 
     def app_url(self, slug: str) -> str:
         port = f":{self.apps_public_port}" if self.apps_public_port else ""
+        if self.apps_routing_mode == "pathprefix":
+            return f"{self.apps_scheme}://{self.apps_domain}{port}/apps/{slug}"
         return f"{self.apps_scheme}://{slug}.{self.apps_domain}{port}"
 
 
