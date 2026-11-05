@@ -116,3 +116,9 @@ class DockerTesterClient:
     # -- observability (read-only) ---------------------------------------------
     def sandbox_get(self, sandbox_id: str, suffix: str = "", params: dict[str, Any] | None = None) -> Any:
         return self._request("GET", f"/sandboxes/{sandbox_id}{suffix}", params=params)
+
+    def server_metrics(self, history: bool = True, limit: int = 60) -> dict[str, Any]:
+        return self._request("GET", "/metrics/server", params={"history": str(history).lower(), "limit": limit})
+
+    def component_processes(self, name: str) -> dict[str, Any]:
+        return self._request("GET", f"/metrics/components/{name}/processes")

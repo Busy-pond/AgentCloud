@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlencode
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
@@ -289,3 +289,31 @@ async def analyze_repository(
     except (DockerTesterError, GitHubError):
         logger.exception("Analysis error")
         raise HTTPException(status_code=500, detail="Failed to analyze repository")
+
+
+# -- Server & Deployment Observability --------------------------------------
+
+@app.get("/observability/server")
+async def get_server_observability(
+    history: bool = Query(default=True),
+    limit: int = Query(default=60, ge=1, le=200),
+    client: DockerTesterClient = Depends(get_docker_tester),
+):
+    """Proxy live and historical server + multi-component deployment telemetry."""
+    try:
+        return await asyncio.to_thread(client.server_metrics, history, limit)
+    except DockerTesterError as exc:
+        logger.warning("Failed to proxy server metrics: %s", exc)
+        raise HTTPException(status_code=502, detail="Server observability metrics unavailable")
+
+
+@app.get("/observability/components/{name}/processes")
+async def get_component_processes(
+    name: str,
+    client: DockerTesterClient = Depends(get_docker_tester),
+):
+    """Fetch live process info inside a specific deployment or platform container."""
+    try:
+        return await asyncio.to_thread(client.component_processes, name)
+    except DockerTesterError as exc:
+        raise HTTPException(status_code=502, detail="Component processes unavailable")

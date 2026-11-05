@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   FolderGit2,
   Activity,
+  Server,
   BookOpen,
   PanelLeftClose,
   PanelLeftOpen,
@@ -17,7 +18,8 @@ const navigation = [
   { label: "Overview", href: "/", icon: Home },
   { label: "Projects", href: "/projects", icon: FolderGit2 },
   { label: "New Deployment", href: "/projects/new", icon: Plus },
-  { label: "Admin & Telemetry", href: "/admin", icon: Activity },
+  { label: "Live Telemetry", href: "/metrics", icon: Activity },
+  { label: "Admin & Settings", href: "/admin", icon: Server },
   { label: "Documentation", href: "/about", icon: BookOpen },
 ];
 

@@ -20,6 +20,7 @@ import {
 
 const navItems = [
   { label: "Projects", href: "/projects" },
+  { label: "Telemetry", href: "/metrics" },
   { label: "Admin", href: "/admin" },
   { label: "Docs", href: "/about" },
 ];
@@ -27,7 +28,8 @@ const navItems = [
 const quickJumpCommands = [
   { label: "All Projects Catalog", href: "/projects", category: "Navigation", icon: FolderGit2 },
   { label: "Deploy New Repository", href: "/projects/new", category: "Actions", icon: Plus },
-  { label: "System & Sandbox Telemetry", href: "/admin", category: "Platform", icon: Activity },
+  { label: "Live Server & Component Telemetry", href: "/metrics", category: "Platform", icon: Activity },
+  { label: "System & Sandbox Admin", href: "/admin", category: "Platform", icon: Activity },
   { label: "Architecture & Documentation", href: "/about", category: "Platform", icon: BookOpen },
   { label: "Account Sign In", href: "/login", category: "Account", icon: User },
 ];

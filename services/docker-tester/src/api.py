@@ -24,6 +24,7 @@ from observability_routes import router as observability_router
 from sandbox.config import SandboxConfig
 from sandbox.exceptions import MaxSandboxesExceededError, SandboxNotFoundError
 from sandbox.manager import SandboxManager
+from server_observability import ServerObservabilityStore
 from settings import TesterSettings, settings as default_settings
 from workspaces import WorkspaceError, WorkspaceService
 
@@ -113,6 +114,8 @@ def create_app(
         )
     )
 
+    server_obs = ServerObservabilityStore(client_provider)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if reconcile_on_startup:
@@ -121,7 +124,12 @@ def create_app(
                 logger.info("startup reconciliation", extra={"report": report})
             except Exception as exc:  # Docker not reachable yet; /readyz will report it
                 logger.warning("startup reconciliation skipped: %s", exc)
+        try:
+            server_obs.start()
+        except Exception as exc:
+            logger.warning("failed to start server observability sampler: %s", exc)
         yield
+        server_obs.stop()
         manager.destroy_all()
 
     app = FastAPI(title="AgentCloud docker-tester", lifespan=lifespan)
@@ -131,6 +139,7 @@ def create_app(
     app.state.builder = ImageBuilder(client_provider, settings, manager.get_observability_store())
     app.state.tester = AppTester(client_provider, settings)
     app.state.deployer = AppDeployer(client_provider, settings)
+    app.state.server_observability = server_obs
     app.state.client_provider = client_provider
 
     @app.exception_handler(SandboxNotFoundError)
@@ -302,6 +311,35 @@ def _build_router() -> APIRouter:
                     yield f"data: {line}\n\n"
 
         return StreamingResponse(_sse(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+    # -- Server & Multi-Component Deployment Observability ------------------
+
+    @router.get("/metrics/server")
+    def get_server_metrics(
+        request: Request,
+        history: bool = Query(default=True),
+        limit: int = Query(default=60, ge=1, le=200),
+    ) -> dict[str, Any]:
+        store: ServerObservabilityStore = getattr(request.app.state, "server_observability", None)
+        if not store:
+            raise HTTPException(status_code=503, detail="Server observability store not initialized")
+        if history:
+            return store.get_history(limit=limit)
+        return store.get_snapshot()
+
+    @router.get("/metrics/components")
+    def get_components_metrics(request: Request) -> dict[str, Any]:
+        store: ServerObservabilityStore = getattr(request.app.state, "server_observability", None)
+        if not store:
+            raise HTTPException(status_code=503, detail="Server observability store not initialized")
+        return store.get_snapshot()
+
+    @router.get("/metrics/components/{name}/processes")
+    def get_component_processes(name: str, request: Request) -> dict[str, Any]:
+        store: ServerObservabilityStore = getattr(request.app.state, "server_observability", None)
+        if not store:
+            raise HTTPException(status_code=503, detail="Server observability store not initialized")
+        return {"name": name, "processes": store.get_component_processes(name)}
 
     return router
 

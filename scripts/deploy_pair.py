@@ -374,7 +374,8 @@ ENV HOSTNAME="0.0.0.0"
 COPY package*.json ./
 RUN npm install --legacy-peer-deps || npm install
 COPY . .
-RUN if grep -q '"build"' package.json; then npm run build; fi
+RUN if [ -f .env.production ]; then set -a && . ./.env.production && set +a; elif [ -f .env ]; then set -a && . ./.env && set +a; fi; \
+    if grep -q '"build"' package.json; then npm run build; fi
 EXPOSE 3000
 CMD ["npm", "start"]
 """
@@ -987,6 +988,8 @@ def _inject_backend_config(
     """
     env_vars = {
         "NEXT_PUBLIC_API_URL": be_public_url,
+        "NEXT_PUBLIC_GRAPHQL_URL": f"{be_public_url}/graphql",
+        "GRAPHQL_URL": f"{be_public_url}/graphql",
         "VITE_API_URL": be_public_url,
         "REACT_APP_API_URL": be_public_url,
         "API_URL": be_public_url,
@@ -995,14 +998,15 @@ def _inject_backend_config(
     }
 
     # Read any existing .env.local or .env
-    for fname in (".env.local", ".env"):
+    existing = ""
+    for fname in (".env.production", ".env.local", ".env"):
         try:
-            existing = tools._exec_shell(
-                f"cat /workspace/repository/{fname} 2>/dev/null || true"
-            ).stdout
-            break
+            res = tools._exec_shell(f"cat /workspace/repository/{fname} 2>/dev/null || true")
+            if res.stdout:
+                existing = res.stdout
+                break
         except Exception:
-            existing = ""
+            pass
 
     new_lines = [f"# --- Injected by AgentCloud deploy_pair.py ---"]
     existing_keys = {
@@ -1017,10 +1021,12 @@ def _inject_backend_config(
     new_lines.append("# --- End AgentCloud injection ---")
     injection = "\n".join(new_lines) + "\n"
 
-    tools._exec_shell(
-        f"printf '%s' {injection!r} >> /workspace/repository/.env.local 2>/dev/null || true"
-    )
-    info("Backend env vars injected into frontend sandbox (.env.local).")
+    # Write cleanly to .env, .env.production, and .env.local
+    for env_target in (".env", ".env.production", ".env.local"):
+        tools._exec_shell(
+            f"cat << 'EOF' >> /workspace/repository/{env_target}\n{injection}EOF"
+        )
+    info("Backend env vars injected into frontend sandbox (.env, .env.production, .env.local).")
 
 
 if __name__ == "__main__":

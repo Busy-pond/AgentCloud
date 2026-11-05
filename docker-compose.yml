@@ -52,7 +52,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
-    networks: [platform]
+    networks: [platform, agentcloud-apps]
     restart: unless-stopped
 
   redis:
@@ -62,7 +62,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
-    networks: [platform]
+    networks: [platform, agentcloud-apps]
     restart: unless-stopped
 
   docker-tester:
@@ -84,7 +84,7 @@ services:
         condition: service_completed_successfully
       sandbox-root:
         condition: service_completed_successfully
-    networks: [platform]
+    networks: [platform, agentcloud-apps]
     # Deliberately no published ports.
 
   backend:
@@ -104,12 +104,12 @@ services:
       REDIS_URL: redis://redis:6379/0
       DOCKER_TESTER_URL: http://docker-tester:9999
     ports:
-      - "8000:8000"
+      - "${BACKEND_PORT:-8001}:8000"
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
       docker-tester: {condition: service_started}
-    networks: [platform]
+    networks: [platform, agentcloud-apps]
 
   worker:
     <<: *python-env
@@ -132,7 +132,7 @@ services:
       retries: 3
     depends_on:
       backend: {condition: service_healthy}
-    networks: [platform]
+    networks: [platform, agentcloud-apps]
 
   frontend:
     <<: *python-env
@@ -146,7 +146,7 @@ services:
       - "8501:8501"
     depends_on:
       backend: {condition: service_started}
-    networks: [platform]
+    networks: [platform, agentcloud-apps]
 
   traefik:
     image: traefik:v3.1

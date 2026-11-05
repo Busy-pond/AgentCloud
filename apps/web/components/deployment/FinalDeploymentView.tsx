@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import Link from "next/link";
 import { motion } from "motion/react";
 import {
   ExternalLink,
@@ -186,7 +187,12 @@ export default function FinalDeploymentView({
             <div className="mt-2 font-mono text-sm font-semibold text-white truncate">
               {containerId}
             </div>
-            <div className="mt-1 text-xs text-gray-500">Docker rootless runtime</div>
+            <div className="mt-1 flex items-center justify-between text-xs text-gray-500">
+              <span>Docker rootless runtime</span>
+              <Link href="/metrics" className="text-[11px] text-cyan-400 hover:underline">
+                Live Telemetry →
+              </Link>
+            </div>
           </div>
 
           <div className="rounded-xl border border-white/[0.06] bg-[#0c0e14] p-4">

@@ -213,3 +213,54 @@ export interface SSEDeploymentEvent {
   };
 }
 
+// -- Server & Multi-Component Deployment Observability Types -----------------
+
+export interface HostMetricPoint {
+  timestamp: string;
+  cpu_percent: number;
+  cpu_cores: number;
+  memory_used_mb: number;
+  memory_total_mb: number;
+  memory_percent: number;
+  disk_used_gb: number;
+  disk_total_gb: number;
+  disk_percent: number;
+  load_1m: number;
+  load_5m: number;
+  load_15m: number;
+}
+
+export interface ComponentMetricPoint {
+  id: string;
+  name: string;
+  role: string;
+  status: string;
+  timestamp: string;
+  cpu_percent: number;
+  memory_mb: number;
+  memory_limit_mb: number;
+  pids: number;
+  net_rx_kb: number;
+  net_tx_kb: number;
+}
+
+export interface ServerObservabilityResponse {
+  timestamp: string;
+  host_history: HostMetricPoint[];
+  components_history: Record<string, ComponentMetricPoint[]>;
+  latest_components: Record<string, ComponentMetricPoint>;
+}
+
+export interface ComponentProcess {
+  pid: number;
+  command: string;
+  cpu_percent?: number | null;
+  status?: string | null;
+}
+
+export interface ComponentProcessesResponse {
+  name: string;
+  processes: ComponentProcess[];
+}
+
+
