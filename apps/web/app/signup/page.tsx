@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { ArrowRight, Check, Eye, EyeOff, AlertCircle } from "lucide-react";
+import { authApi } from "@/lib/api/authApi";
 
 export default function SignupPage() {
   const [name, setName] = useState("");
@@ -14,7 +15,7 @@ export default function SignupPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     setMessage("");
@@ -30,11 +31,32 @@ export default function SignupPage() {
     }
 
     setLoading(true);
-    setTimeout(() => {
+    try {
+      // Build safe username from name or email prefix
+      const cleanName = name.trim().toLowerCase().replace(/[^a-z0-9_]/g, "_") || email.split("@")[0];
+      const username = cleanName.length >= 3 ? cleanName : `${cleanName}_dev`;
+
+      await authApi.register({
+        email: email.trim(),
+        username,
+        password,
+      });
+
+      // Automatically sign in upon registration
+      await authApi.login({
+        email: email.trim(),
+        password,
+      });
+
       setMessage("Account created successfully. Directing to your projects dashboard...");
+      setTimeout(() => {
+        window.location.href = "/projects";
+      }, 400);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Registration failed. This email or username may already exist.";
+      setError(msg);
       setLoading(false);
-      window.location.href = "/projects";
-    }, 800);
+    }
   }
 
   return (
