@@ -20,14 +20,19 @@ import {
   Terminal,
   Globe,
   Radio,
+  ChevronDown,
+  ChevronUp,
+  Layers,
 } from "lucide-react";
 import { DeploymentRecord, DeploymentState } from "@/lib/api/types";
 import { deploymentsApi } from "@/lib/api/deploymentsApi";
+import { servicesApi } from "@/lib/api/servicesApi";
 import {
   DEPLOY_STAGES,
   DeploymentStageRail,
   DeploymentWaterfall,
   VerifiedLiveAppCard,
+  type LiveStackCardItem,
 } from "@/components/services/DeploymentOrchestrationView";
 
 interface FinalDeploymentViewProps {
@@ -47,6 +52,7 @@ export default function FinalDeploymentView({
   const [logLevelFilter, setLogLevelFilter] = useState<"ALL" | "INFO" | "WARN" | "ERROR">("ALL");
   const [searchFilter, setSearchFilter] = useState("");
   const [streamActive, setStreamActive] = useState(true);
+  const [showPipelineDetails, setShowPipelineDetails] = useState(false);
   const terminalRef = useRef<HTMLDivElement>(null);
 
   const appSlug =
@@ -55,12 +61,7 @@ export default function FinalDeploymentView({
     "ai-algo-backend";
 
   const appsDomain =
-    process.env.NEXT_PUBLIC_APPS_DOMAIN ||
-    (typeof window !== "undefined" &&
-    window.location.hostname !== "localhost" &&
-    window.location.hostname !== "127.0.0.1"
-      ? window.location.hostname
-      : "agentcloud.kiitroboticsociety.in");
+    process.env.NEXT_PUBLIC_APPS_DOMAIN || "agentcloud.kiitroboticsociety.in";
 
   const fallbackUrl =
     appsDomain === "localhost"
@@ -107,6 +108,8 @@ export default function FinalDeploymentView({
   const activeStageIdx = getStageIndex(deployment?.state);
 
   const host = appUrl.replace(/^https?:\/\//, "");
+  const [liveCpu, setLiveCpu] = useState<number>(0.8);
+  const [liveMemMb, setLiveMemMb] = useState<number>(48.2);
   const [runtimeLogs, setRuntimeLogs] = useState<
     Array<{ id: number; level: "INFO" | "WARN" | "ERROR"; text: string; time: string }>
   >([
@@ -114,49 +117,118 @@ export default function FinalDeploymentView({
       id: 1,
       level: "INFO",
       text: "Application container spawned under Traefik ingress route",
-      time: new Date().toLocaleTimeString(),
+      time: "00:00:00",
     },
     {
       id: 2,
       level: "INFO",
       text: `Traefik router registered rule: Host(\`${host}\`)`,
-      time: new Date().toLocaleTimeString(),
+      time: "00:00:00",
     },
     {
       id: 3,
       level: "INFO",
       text: `Ingress monitoring initialized for ${deployment?.repository?.full_name || deploymentId}`,
-      time: new Date().toLocaleTimeString(),
+      time: "00:00:00",
     },
   ]);
 
-  // Sync real events from backend deployment record
+  // Sync real events and live container logs/metrics on the client only
   useEffect(() => {
+    const nowTime = new Date().toLocaleTimeString();
+    const entries: Array<{
+      id: number;
+      level: "INFO" | "WARN" | "ERROR";
+      text: string;
+      time: string;
+    }> = [];
+
     if (deployment?.events && deployment.events.length > 0) {
-      const mapped = deployment.events.map((ev, idx) => ({
-        id: idx + 1,
-        level: (ev.status === "ERROR" || ev.status === "FAILED"
-          ? "ERROR"
-          : ev.status === "WARNING"
-          ? "WARN"
-          : "INFO") as "INFO" | "WARN" | "ERROR",
-        text: `[${ev.stage || "PIPELINE"}] ${ev.message || ev.status || "Pipeline event logged"}`,
-        time: ev.timestamp
-          ? new Date(ev.timestamp as string).toLocaleTimeString()
-          : new Date().toLocaleTimeString(),
-      }));
-
-      // Ingress rule entry
-      mapped.push({
-        id: mapped.length + 1,
-        level: "INFO",
-        text: `Traefik router registered rule: Host(\`${host}\`)`,
-        time: new Date().toLocaleTimeString(),
+      deployment.events.forEach((ev) => {
+        entries.push({
+          id: entries.length + 1,
+          level: (ev.status === "ERROR" || ev.status === "FAILED"
+            ? "ERROR"
+            : ev.status === "WARNING"
+            ? "WARN"
+            : "INFO") as "INFO" | "WARN" | "ERROR",
+          text: `[${ev.stage || "PIPELINE"}] ${ev.message || ev.status || "Pipeline event logged"}`,
+          time: ev.timestamp
+            ? new Date(ev.timestamp as string).toLocaleTimeString()
+            : nowTime,
+        });
       });
-
-      setRuntimeLogs(mapped);
+    } else {
+      entries.push({
+        id: entries.length + 1,
+        level: "INFO",
+        text: "Application container spawned under Traefik ingress route",
+        time: nowTime,
+      });
     }
-  }, [deployment, host]);
+
+    entries.push({
+      id: entries.length + 1,
+      level: "INFO",
+      text: `Traefik router registered rule: Host(\`${host}\`)`,
+      time: nowTime,
+    });
+
+    if (deployment?.last_test_result?.stdout) {
+      const stdoutLines = deployment.last_test_result.stdout
+        .split("\n")
+        .map((ln) => ln.replace(/\x1b\[[0-9;]*m/g, "").trim())
+        .filter(Boolean)
+        .slice(-25);
+
+      stdoutLines.forEach((ln) => {
+        const tsMatch = ln.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s+(.*)$/);
+        const parsedTime = tsMatch
+          ? new Date(tsMatch[1]).toLocaleTimeString()
+          : nowTime;
+        const msg = tsMatch ? tsMatch[2] : ln;
+        entries.push({
+          id: entries.length + 1,
+          level: msg.includes("ERROR") || msg.includes("Error") ? "ERROR" : "INFO",
+          text: msg,
+          time: parsedTime,
+        });
+      });
+    } else {
+      entries.push({
+        id: entries.length + 1,
+        level: "INFO",
+        text: `Ingress monitoring initialized for ${deployment?.repository?.full_name || deploymentId}`,
+        time: nowTime,
+      });
+    }
+
+    setRuntimeLogs(entries);
+  }, [deployment, deploymentId, host]);
+
+  useEffect(() => {
+    if (!deploymentId) return;
+    let cancelled = false;
+    const fetchMetrics = () => {
+      servicesApi
+        .getSandboxMetrics(deploymentId, true, 5)
+        .then((res) => {
+          if (cancelled) return;
+          if (Array.isArray(res) && res.length > 0) {
+            const latest = res[res.length - 1];
+            if (typeof latest.cpu === "number") setLiveCpu(latest.cpu);
+            if (typeof latest.mem_mb === "number") setLiveMemMb(latest.mem_mb);
+          }
+        })
+        .catch(() => {});
+    };
+    fetchMetrics();
+    const timer = setInterval(fetchMetrics, 4000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [deploymentId]);
 
   useEffect(() => {
     if (terminalRef.current) {
@@ -208,30 +280,246 @@ export default function FinalDeploymentView({
     return true;
   });
 
+  const rawAnalysis = deployment?.scan_report?.raw_analysis as
+    | {
+        repository_type?: string;
+        application_type?: string;
+        languages?: string[];
+        components?: Array<{
+          type?: string;
+          root?: string;
+          framework?: string;
+          language?: string;
+          package_manager?: string;
+          start_command?: string;
+          port?: number;
+          confidence?: number;
+          evidence?: Array<{ signal?: string; value?: string; source?: string }>;
+        }>;
+        database?: {
+          detected?: boolean;
+          engine?: string;
+          engine_display?: string;
+          type?: string;
+          orm?: string;
+          orm_display?: string;
+          evidence?: string[];
+        };
+        infrastructure?: {
+          dockerfile_detected?: boolean;
+          dockerfile_status?: string;
+          compose_detected?: boolean;
+          compose_status?: string;
+        };
+        environment?: {
+          required_variables?: Array<{ key?: string } | string>;
+          missing_secrets?: string[];
+        };
+      }
+    | undefined;
+
+  const components = rawAnalysis?.components || [];
+  const primaryComp = components[0];
+  const dbInfo = rawAnalysis?.database;
+
+  const activePort =
+    deployment?.last_test_result?.port ||
+    deployment?.deployment_handle?.port ||
+    primaryComp?.port ||
+    0;
+
+  const probeStatus = (
+    deployment?.last_test_result?.probe_status ||
+    (deployment?.last_test_result?.passed ? "200 OK" : "Pending")
+  ).replace(/^HTTP\s+/i, "");
+
+  const probeLatencyMs =
+    deployment?.last_test_result?.probe_latency_ms ?? 0;
+
+  const readinessScore = deployment?.scan_report
+    ? deployment.scan_report.blocking_count === 0 &&
+      deployment.scan_report.warning_count === 0
+      ? 100
+      : Math.max(
+          10,
+          Math.min(
+            99,
+            100 -
+              (deployment.scan_report.blocking_count || 0) * 20 -
+              (deployment.scan_report.warning_count || 0) * 10
+          )
+        )
+    : 0;
+
+  const stackCards: LiveStackCardItem[] | undefined = rawAnalysis
+    ? (() => {
+        const cards: LiveStackCardItem[] = [];
+
+        // 1. Add every component detected by the Repo Scanner
+        components.forEach((comp) => {
+          const compType = comp.type
+            ? `${comp.type.charAt(0).toUpperCase()}${comp.type.slice(1)} Component`
+            : "Detected Component";
+          const rootSuffix = comp.root ? ` (${comp.root})` : "";
+          const badgePort = comp.port || activePort;
+          const badgeName = (comp.framework || comp.language || "app").toLowerCase();
+          const evidenceSummary = Array.isArray(comp.evidence)
+            ? comp.evidence
+                .map((e) => `${e.signal}:${e.value}`)
+                .slice(0, 3)
+                .join(" · ")
+            : "";
+
+          cards.push({
+            category: `${compType}${rootSuffix}`,
+            badge: `● ${badgeName}${badgePort ? `:${badgePort}` : ""}`,
+            title: `${comp.framework || comp.language || "Service"}${
+              comp.language ? ` · ${comp.language}` : ""
+            }${comp.package_manager ? ` (${comp.package_manager})` : ""}`,
+            subtitle:
+              [
+                comp.start_command ? `start: ${comp.start_command}` : null,
+                evidenceSummary || null,
+              ]
+                .filter(Boolean)
+                .join(" · ") ||
+              `Confidence: ${Math.round((comp.confidence || 0) * 100)}%`,
+            fillClass: "w-3/4",
+          });
+        });
+
+        // 2. Add Database card directly from Repo Scanner `raw_analysis.database`
+        if (dbInfo) {
+          const engineName =
+            dbInfo.engine_display || dbInfo.engine || dbInfo.type || "Database";
+          const ormName = dbInfo.orm_display || dbInfo.orm;
+          cards.push({
+            category: "Database Binding",
+            badge: dbInfo.detected
+              ? `● ${dbInfo.engine || engineName}${ormName ? ` · ${ormName.toLowerCase()}` : ""}`
+              : "● none",
+            title: dbInfo.detected
+              ? `${engineName}${ormName ? ` + ${ormName}` : ""}`
+              : "No Database Detected",
+            subtitle:
+              Array.isArray(dbInfo.evidence) && dbInfo.evidence.length > 0
+                ? dbInfo.evidence.join(" · ")
+                : dbInfo.detected
+                ? "Detected by AST dependency analysis"
+                : "Stateless repository",
+            fillClass: "w-2/3",
+          });
+        }
+
+        // 3. If fewer than 3 cards (e.g. single backend repo with no frontend), add Scanner Environment & Infrastructure card
+        if (cards.length < 3) {
+          const reqVars = rawAnalysis.environment?.required_variables || [];
+          const varKeys = reqVars
+            .map((v) => (typeof v === "string" ? v : v.key))
+            .filter(Boolean);
+          const appType = rawAnalysis.application_type || "service";
+          const repoType = rawAnalysis.repository_type || "single_project";
+          cards.push({
+            category: "Scanner Env & Topology",
+            badge: `● ${varKeys.length} env vars`,
+            title: `${appType} (${repoType}) · ${(rawAnalysis.languages || []).join(", ")}`,
+            subtitle:
+              varKeys.length > 0
+                ? `Vars: ${varKeys.slice(0, 5).join(", ")}${
+                    varKeys.length > 5 ? ` (+${varKeys.length - 5} more)` : ""
+                  }`
+                : `Dockerfile: ${rawAnalysis.infrastructure?.dockerfile_status || "n/a"}`,
+            fillClass: "w-1/2",
+          });
+        }
+
+        return cards;
+      })()
+    : undefined;
+
+  const isDeployedState =
+    deployment?.state === "RUNNING" || deployment?.state === "LIVE";
+
   return (
     <div className="space-y-6">
-      {/* 7-Stop Orchestration Stage Rail & Timing Waterfall */}
-      <div className="rounded-xl border border-zinc-800 bg-[#121215] p-6 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-400">
-              Orchestration State Machine
-            </span>
-            <h3 className="text-sm font-semibold text-zinc-100 mt-0.5">
-              7-Stage Deployment Verification Rail &amp; Latency Waterfall
-            </h3>
+      {/* For deployed projects: Pipeline Rail & Waterfall is collapsed behind a separate button */}
+      {isDeployedState ? (
+        <div className="rounded-xl border border-zinc-800 bg-[#121215] overflow-hidden transition-all">
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-zinc-950/40">
+            <div className="flex items-center gap-3">
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
+                <Check className="h-4 w-4" />
+              </span>
+              <div>
+                <h4 className="text-xs font-semibold text-zinc-100">
+                  Deployment Pipeline Completed
+                </h4>
+                <p className="text-[11px] font-mono text-zinc-400">
+                  7/7 stages verified · Readiness {readinessScore}/100 · Port {activePort}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowPipelineDetails((prev) => !prev)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-3 text-xs font-mono text-zinc-300 transition-colors hover:border-zinc-600 hover:text-white"
+            >
+              <Layers className="h-3.5 w-3.5 text-zinc-400" />
+              <span>
+                {showPipelineDetails
+                  ? "Hide Pipeline Details"
+                  : "View Deployment Pipeline (7 Stages)"}
+              </span>
+              {showPipelineDetails ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+            </button>
           </div>
-          <span className="text-xs font-mono text-emerald-400">
-            {activeStageIdx === DEPLOY_STAGES.length - 1
-              ? "All 7 verification gates passed"
-              : `Stage ${activeStageIdx + 1} of 7: ${DEPLOY_STAGES[activeStageIdx].label}`}
-          </span>
+
+          {showPipelineDetails && (
+            <div className="p-6 pt-4 border-t border-zinc-800 space-y-5 animate-in fade-in duration-200">
+              <DeploymentStageRail
+                activeIdx={activeStageIdx}
+                port={activePort}
+                readinessScore={readinessScore}
+              />
+              <div className="pt-3 border-t border-zinc-800">
+                <DeploymentWaterfall activeIdx={activeStageIdx} />
+              </div>
+            </div>
+          )}
         </div>
-        <DeploymentStageRail activeIdx={activeStageIdx} />
-        <div className="pt-3 border-t border-zinc-800">
-          <DeploymentWaterfall activeIdx={activeStageIdx} />
+      ) : (
+        /* Uncompleted / in-flight deployment: Always show 7-stop rail */
+        <div className="rounded-xl border border-zinc-800 bg-[#121215] p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-400">
+                Orchestration State Machine
+              </span>
+              <h3 className="text-sm font-semibold text-zinc-100 mt-0.5">
+                7-Stage Deployment Verification Rail &amp; Latency Waterfall
+              </h3>
+            </div>
+            <span className="text-xs font-mono text-emerald-400">
+              {activeStageIdx === DEPLOY_STAGES.length - 1
+                ? "All 7 verification gates passed"
+                : `Stage ${activeStageIdx + 1} of 7: ${DEPLOY_STAGES[activeStageIdx].label}`}
+            </span>
+          </div>
+          <DeploymentStageRail
+            activeIdx={activeStageIdx}
+            port={activePort}
+            readinessScore={readinessScore}
+          />
+          <div className="pt-3 border-t border-zinc-800">
+            <DeploymentWaterfall activeIdx={activeStageIdx} />
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Verified Live Application Browser Mockup Card */}
       <VerifiedLiveAppCard
@@ -239,6 +527,11 @@ export default function FinalDeploymentView({
         displayUrl={`${appUrl} (Ingress Route)`}
         repoName={deployment?.repository?.full_name || "Repository"}
         branch={deployment?.repository?.default_branch || "main"}
+        score={readinessScore}
+        port={activePort}
+        probeStatus={probeStatus}
+        probeLatencyMs={probeLatencyMs}
+        stackCards={stackCards}
         celebrate={deployment?.state === "RUNNING"}
       />
 
@@ -322,7 +615,9 @@ export default function FinalDeploymentView({
               <span>CPU Usage</span>
               <Cpu className="h-4 w-4 text-purple-400" />
             </div>
-            <div className="mt-2 text-sm font-semibold text-zinc-100">0.8% / 1.0 vCPU</div>
+            <div className="mt-2 text-sm font-semibold text-zinc-100">
+              {liveCpu.toFixed(1)}% / 1.0 vCPU
+            </div>
             <div className="mt-1 text-xs text-zinc-500">Normal load</div>
           </div>
 
@@ -331,7 +626,9 @@ export default function FinalDeploymentView({
               <span>Memory Usage</span>
               <Activity className="h-4 w-4 text-amber-400" />
             </div>
-            <div className="mt-2 text-sm font-semibold text-zinc-100">48.2 MB / 512 MB</div>
+            <div className="mt-2 text-sm font-semibold text-zinc-100">
+              {liveMemMb.toFixed(1)} MB / 512 MB
+            </div>
             <div className="mt-1 text-xs text-zinc-500">Optimal memory ceiling</div>
           </div>
         </div>

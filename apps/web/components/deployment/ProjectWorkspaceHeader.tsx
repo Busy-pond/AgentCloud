@@ -7,11 +7,13 @@ import {
   Terminal,
   Sparkles,
   Settings,
+  Globe,
   ExternalLink,
   ChevronRight,
   GitBranch,
   GitCommit,
   ShieldCheck,
+  Activity,
 } from "lucide-react";
 import StatusBadge from "@/components/ui/StatusBadge";
 import PipelineStageStepper from "@/components/deployment/PipelineStageStepper";
@@ -21,7 +23,7 @@ import { DeploymentRecord, DeploymentState, Project } from "@/lib/api/types";
 
 interface ProjectWorkspaceHeaderProps {
   projectId: string;
-  activeTab: "overview" | "deploy" | "fixes" | "settings";
+  activeTab: "overview" | "deploy" | "fixes" | "settings" | "live";
   project?: Project | null;
   deployment?: DeploymentRecord | null;
   overrideState?: DeploymentState;
@@ -56,12 +58,7 @@ export default function ProjectWorkspaceHeader({
     "ai-algo-backend";
 
   const appsDomain =
-    process.env.NEXT_PUBLIC_APPS_DOMAIN ||
-    (typeof window !== "undefined" &&
-    window.location.hostname !== "localhost" &&
-    window.location.hostname !== "127.0.0.1"
-      ? window.location.hostname
-      : "agentcloud.kiitroboticsociety.in");
+    process.env.NEXT_PUBLIC_APPS_DOMAIN || "agentcloud.kiitroboticsociety.in";
 
   const fallbackUrl =
     appsDomain === "localhost"
@@ -86,12 +83,14 @@ export default function ProjectWorkspaceHeader({
       : `github.com/${rawRepo}`
     : "github.com/agentcloud/fastapi-service";
 
+  const isDeployed = currentState === "RUNNING" || currentState === "LIVE";
+
   const tabs = [
     {
       key: "overview" as const,
-      label: "1. Repository Scan",
+      label: isDeployed ? "1. Observability & Overview" : "1. Repository Scan",
       href: `/projects/${projectId}`,
-      icon: Layers,
+      icon: isDeployed ? Activity : Layers,
     },
     {
       key: "deploy" as const,
@@ -107,9 +106,15 @@ export default function ProjectWorkspaceHeader({
     },
     {
       key: "settings" as const,
-      label: "Settings & Secrets",
+      label: "4. Settings & Secrets",
       href: `/projects/${projectId}/settings`,
       icon: Settings,
+    },
+    {
+      key: "live" as const,
+      label: "5. Live Confirmation",
+      href: `/projects/${projectId}/live`,
+      icon: Globe,
     },
   ];
 

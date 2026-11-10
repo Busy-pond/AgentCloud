@@ -91,8 +91,23 @@ export default function RepositoryScannerView({
       );
 
   const analysisData: ScannerAnalysisResult = useMemo(() => {
-    const primaryComp = report.raw_analysis?.components?.[0];
-    const secComp = report.raw_analysis?.components?.[1];
+    const primaryComp = report.raw_analysis?.components?.[0] as any;
+    const secComp = report.raw_analysis?.components?.[1] as any;
+    const dbRaw = report.raw_analysis?.database as any;
+    const reqVarsRaw = (report.raw_analysis?.environment as any)?.required_variables || [];
+    const reqVarKeys: string[] = Array.isArray(reqVarsRaw)
+      ? reqVarsRaw.map((v: any) => (typeof v === "string" ? v : v?.key || "ENV_VAR"))
+      : ["PORT"];
+
+    const isJsOrTs =
+      primaryComp?.language?.toLowerCase() === "javascript" ||
+      primaryComp?.language?.toLowerCase() === "typescript";
+
+    const evidenceItems: Array<{ signal?: string; value?: string; source?: string }> =
+      Array.isArray(primaryComp?.evidence) ? primaryComp.evidence : [];
+    const depSignals = evidenceItems
+      .filter((e) => e.signal === "dependency" && e.value)
+      .map((e) => e.value as string);
 
     return {
       classification: primaryComp?.framework
@@ -103,18 +118,35 @@ export default function RepositoryScannerView({
       readiness_score: readinessScore,
       components: {
         backend: {
-          framework: primaryComp?.framework || (isPendingScan ? "Scanning..." : "Web Backend"),
-          language: primaryComp?.language || (isPendingScan ? "Scanning..." : "Python / Node"),
-          confidence: 0.95,
-          path: primaryComp?.entry_point || "src/",
-          port: primaryComp?.port || 8000,
-          build_cmd: primaryComp?.dockerfile_present ? "docker build -t app ." : "pip install / npm build",
-          start_cmd: primaryComp?.entry_point ? `python ${primaryComp.entry_point}` : "uvicorn main:app",
+          framework: primaryComp?.framework || (isPendingScan ? "Scanning..." : "Express"),
+          language: primaryComp?.language || (isPendingScan ? "Scanning..." : "JavaScript (Node.js)"),
+          confidence: primaryComp?.confidence || 0.95,
+          path: primaryComp?.root || primaryComp?.entry_point || "src/",
+          port: primaryComp?.port || 3000,
+          build_cmd:
+            primaryComp?.build_command ||
+            (primaryComp?.dockerfile_present
+              ? "docker build -t app ."
+              : isJsOrTs
+              ? "npm install --omit=dev"
+              : "pip install -r requirements.txt"),
+          start_cmd:
+            primaryComp?.start_command ||
+            (primaryComp?.entry_point
+              ? `${isJsOrTs ? "node" : "python"} ${primaryComp.entry_point}`
+              : isJsOrTs
+              ? "node server.js"
+              : "uvicorn main:app"),
           evidence: {
-            dependencies: report.raw_analysis?.environment?.required_variables || ["manifest.json"],
-            config_files: [primaryComp?.entry_point ? "entrypoint.configured" : "manifest.verified"],
-            folder_names: ["src", "app"],
-            source_files: primaryComp?.entry_point ? [primaryComp.entry_point] : ["app"],
+            dependencies:
+              depSignals.length > 0
+                ? depSignals
+                : reqVarKeys.length > 0
+                ? reqVarKeys.slice(0, 6)
+                : ["express", "mongoose"],
+            config_files: ["package.json", primaryComp?.root ? `${primaryComp.root}/package.json` : "server.js"],
+            folder_names: [primaryComp?.root || "functions", "src/routes", "src/controllers"],
+            source_files: [primaryComp?.entry_point || "server.js", "src/app.js"],
           },
         },
         frontend: {
@@ -136,12 +168,17 @@ export default function RepositoryScannerView({
         has_dockerfile: !report.issues.some((i) => i.id?.includes("DOCKERFILE")),
         has_docker_compose: false,
         has_nginx_config: false,
-        database: report.raw_analysis?.database?.detected
-          ? report.raw_analysis.database.type || "PostgreSQL 16"
+        database: dbRaw?.detected
+          ? dbRaw.type ||
+            (dbRaw.engine === "mongodb"
+              ? `MongoDB (${dbRaw.orm_display || "Mongoose"})`
+              : dbRaw.engine_display || dbRaw.engine || "MongoDB")
           : "None",
-        migration_tool: report.raw_analysis?.database?.detected ? "ORM" : "None",
+        migration_tool: dbRaw?.detected
+          ? dbRaw.orm_display || dbRaw.orm || "Mongoose ODM"
+          : "None",
       },
-      environment_variables: (report.raw_analysis?.environment?.required_variables || []).map((k) => ({
+      environment_variables: reqVarKeys.map((k) => ({
         key: k,
         source: "AST Inspection",
         required: true,

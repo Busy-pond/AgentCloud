@@ -2,6 +2,7 @@ import { apiRequest, API_BASE_URL } from './client';
 import type {
   ScannerAnalysisResult,
   SandboxMetricSample,
+  SecurityIsolationControl,
   DemoRepoItem,
 } from '@/lib/services/serviceSimStore';
 import type { ProcessBubbleInput } from '@/lib/services/svgChartUtils';
@@ -96,7 +97,7 @@ export const servicesApi = {
     ),
 
   getSandboxSecurity: (sandboxOrDeploymentId: string) =>
-    apiRequest<Record<string, boolean>>(
+    apiRequest<{ controls?: SecurityIsolationControl[] } & Record<string, unknown>>(
       `/sandboxes/${encodeURIComponent(sandboxOrDeploymentId)}/security`
     ),
 

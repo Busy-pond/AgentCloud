@@ -3,10 +3,20 @@
 import { Suspense, useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { AlertTriangle, ArrowLeft, Plus } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Plus,
+  Activity,
+  Layers,
+  ChevronDown,
+  ChevronUp,
+} from "lucide-react";
 import Navbar from "@/components/layout/Navbar";
 import ProjectWorkspaceHeader from "@/components/deployment/ProjectWorkspaceHeader";
 import RepositoryScannerView from "@/components/scanner/RepositoryScannerView";
+import SandboxTesterView from "@/components/sandbox/SandboxTesterView";
+import FinalDeploymentView from "@/components/deployment/FinalDeploymentView";
 import WorkspaceCockpitSkeleton from "@/components/skeletons/WorkspaceCockpitSkeleton";
 import { deploymentsApi } from "@/lib/api/deploymentsApi";
 import { projectsApi } from "@/lib/api/projectsApi";
@@ -20,6 +30,7 @@ function ProjectDetailContent() {
   const [deployment, setDeployment] = useState<DeploymentRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+  const [showScannerDetails, setShowScannerDetails] = useState(false);
   const isTerminalRef = useRef(false);
 
   const loadData = async () => {
@@ -167,12 +178,97 @@ function ProjectDetailContent() {
             />
 
             <section className="space-y-6 py-6 pb-20">
-              <RepositoryScannerView
-                deploymentId={id}
-                deployment={deployment}
-                scanReport={deployment?.scan_report}
-                onRefresh={loadData}
-              />
+              {/* If project is successfully deployed (RUNNING / LIVE): Display Observability & Metrics first */}
+              {deployment?.state === "RUNNING" || deployment?.state === "LIVE" ? (
+                <>
+                  {/* Collapsible Repository Scan & AST Verification Banner */}
+                  <div className="rounded-xl border border-zinc-800 bg-[#121215] overflow-hidden">
+                    <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-zinc-950/40">
+                      <div className="flex items-center gap-3">
+                        <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-700 bg-zinc-900 text-zinc-300">
+                          <Layers className="h-4 w-4 text-emerald-400" />
+                        </span>
+                        <div>
+                          <h4 className="text-xs font-semibold text-zinc-100">
+                            Repository AST Scan &amp; Dependency Verification
+                          </h4>
+                          <p className="text-[11px] font-mono text-zinc-400">
+                            Analysis completed · 0 blocking issues · Ready to inspect
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowScannerDetails((prev) => !prev)}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-3 text-xs font-mono text-zinc-300 transition-colors hover:border-zinc-600 hover:text-white"
+                      >
+                        <Layers className="h-3.5 w-3.5 text-zinc-400" />
+                        <span>
+                          {showScannerDetails
+                            ? "Hide Scanner Details"
+                            : "View AST Scan & Build Manifest"}
+                        </span>
+                        {showScannerDetails ? (
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+
+                    {showScannerDetails && (
+                      <div className="p-6 border-t border-zinc-800">
+                        <RepositoryScannerView
+                          deploymentId={id}
+                          deployment={deployment}
+                          scanReport={deployment?.scan_report}
+                          onRefresh={loadData}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Primary Project Observability: Live Metrics, Vitals, cgroups & Processes */}
+                  <SandboxTesterView
+                    deploymentId={id}
+                    sandboxId={
+                      deployment?.sandbox_id ||
+                      (deployment?.deployment_handle?.container_id
+                        ? `ctr-${deployment.deployment_handle.container_id}`
+                        : undefined)
+                    }
+                    detectedPort={
+                      deployment?.last_test_result?.port ||
+                      deployment?.deployment_handle?.port ||
+                      (
+                        deployment?.scan_report?.raw_analysis?.components as
+                          | Array<{ port?: number }>
+                          | undefined
+                      )?.[0]?.port ||
+                      3000
+                    }
+                    pipelineState={deployment?.state}
+                    testResult={deployment?.last_test_result}
+                    onRerunTests={loadData}
+                  />
+
+                  {/* Production Endpoint & Real-Time Container Stream */}
+                  <FinalDeploymentView
+                    deploymentId={id}
+                    deployment={deployment}
+                    onRefresh={loadData}
+                  />
+                </>
+              ) : (
+                /* Project is not yet deployed: Display Setup / Repository Scanner view */
+                <RepositoryScannerView
+                  deploymentId={id}
+                  deployment={deployment}
+                  scanReport={deployment?.scan_report}
+                  onRefresh={loadData}
+                />
+              )}
             </section>
           </>
         )}

@@ -1,8 +1,16 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { Trash2, Save, ShieldCheck, GitBranch } from "lucide-react";
+import {
+  Trash2,
+  Save,
+  ShieldCheck,
+  GitBranch,
+  Rocket,
+  CheckCircle2,
+  ArrowRight,
+} from "lucide-react";
 import Navbar from "@/components/layout/Navbar";
 import ProjectWorkspaceHeader from "@/components/deployment/ProjectWorkspaceHeader";
 import SecretsTable, { SecretRow } from "@/components/settings/SecretsTable";
@@ -26,7 +34,9 @@ function ProjectSettingsContent() {
   const [requireManualGate, setRequireManualGate] = useState(true);
   const [confirmDeleteText, setConfirmDeleteText] = useState("");
   const [saving, setSaving] = useState(false);
+  const [deploying, setDeploying] = useState(false);
   const [successMsg, setSuccessMsg] = useState("");
+  const prevStateRef = useRef<string | null>(null);
 
   const loadData = async () => {
     let currentProject: Project | null = null;
@@ -106,7 +116,27 @@ function ProjectSettingsContent() {
 
   useEffect(() => {
     loadData();
-  }, [id]);
+    const pollTimer = setInterval(async () => {
+      if (!id) return;
+      try {
+        const d = await deploymentsApi.getDeployment(id);
+        const prev = prevStateRef.current;
+        prevStateRef.current = d.state;
+        setDeployment(d);
+        if (
+          prev &&
+          prev !== "RUNNING" &&
+          prev !== "LIVE" &&
+          (d.state === "RUNNING" || d.state === "LIVE")
+        ) {
+          router.push(`/projects/${id}/live`);
+        }
+      } catch {
+        // Ignore poll errors
+      }
+    }, 3500);
+    return () => clearInterval(pollTimer);
+  }, [id, router]);
 
   const handleSaveGeneral = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -114,17 +144,43 @@ function ProjectSettingsContent() {
     setSuccessMsg("");
     setTimeout(() => {
       setSaving(false);
-      setSuccessMsg("Workspace configuration saved.");
-      setTimeout(() => setSuccessMsg(""), 3000);
+      setSuccessMsg("Workspace configuration saved. Routing to live confirmation...");
+      if (deployment?.state === "RUNNING" || deployment?.state === "LIVE") {
+        router.push(`/projects/${id}/live`);
+      } else {
+        setTimeout(() => setSuccessMsg(""), 3000);
+      }
     }, 400);
   };
 
   const handleSaveSecrets = async (secretsMap: Record<string, string>) => {
     try {
-      await deploymentsApi.submitSecrets(id, secretsMap);
+      const res = await deploymentsApi.submitSecrets(id, secretsMap);
       await loadData();
+      const updated = await deploymentsApi.getDeployment(id).catch(() => null);
+      if (
+        res?.state === "RUNNING" ||
+        res?.state === "CONFIGURATION_READY" ||
+        updated?.state === "RUNNING" ||
+        updated?.state === "LIVE"
+      ) {
+        router.push(`/projects/${id}/live`);
+      }
     } catch (err) {
       console.error("Error submitting secrets:", err);
+    }
+  };
+
+  const handleDeployAndConfirm = async () => {
+    setDeploying(true);
+    try {
+      if (deployment?.state !== "RUNNING" && deployment?.state !== "LIVE") {
+        await deploymentsApi.approve(id, "operator").catch(() => null);
+        await deploymentsApi.start(id).catch(() => null);
+      }
+      router.push(`/projects/${id}/live`);
+    } finally {
+      setDeploying(false);
     }
   };
 
@@ -155,6 +211,48 @@ function ProjectSettingsContent() {
         />
 
         <section className="max-w-4xl space-y-6 py-6 pb-20">
+          {/* Deployment Launch / Confirmation Routing Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-emerald-500/30 bg-emerald-500/[0.06] p-4">
+            <div className="flex items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500/15 text-emerald-400">
+                {deployment?.state === "RUNNING" ? (
+                  <CheckCircle2 className="h-5 w-5" />
+                ) : (
+                  <Rocket className="h-5 w-5" />
+                )}
+              </span>
+              <div>
+                <h3 className="text-sm font-semibold text-zinc-100">
+                  {deployment?.state === "RUNNING"
+                    ? "Application Deployed & Running in Production"
+                    : "Ready to Deploy with Configured Secrets"}
+                </h3>
+                <p className="text-xs text-zinc-400">
+                  {deployment?.state === "RUNNING"
+                    ? "Secrets are synced. Proceed to the confirmation screen to view and copy your live production link."
+                    : "Save your environment variables below or click Deploy to launch and route to the live confirmation screen."}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleDeployAndConfirm}
+              disabled={deploying}
+              className="inline-flex h-9 items-center gap-2 rounded-md bg-emerald-400 px-4 text-xs font-semibold text-zinc-950 shadow-md shadow-emerald-500/10 transition-all hover:bg-emerald-300 disabled:opacity-50"
+            >
+              <Rocket className="h-3.5 w-3.5" />
+              <span>
+                {deploying
+                  ? "Routing..."
+                  : deployment?.state === "RUNNING"
+                  ? "View Live Link Confirmation"
+                  : "Deploy & View Live Link"}
+              </span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
           {/* Secrets Vault Table */}
           <SecretsTable initialSecrets={secretsList} onSaveSecrets={handleSaveSecrets} />
 

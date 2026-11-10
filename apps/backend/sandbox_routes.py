@@ -27,7 +27,15 @@ except ImportError:
 
 from dependencies import get_deployment_store, get_docker_tester, get_session_store
 from deployment import Deployment
+from deployment_routes import deployment_store as durable_deployment_store
 from docker_tester_client import DockerTesterClient, DockerTesterError
+from live_container_inspector import (
+    find_live_container,
+    get_live_metrics_history,
+    get_live_processes,
+    get_live_security_controls,
+    inspect_live_deployment,
+)
 from session_auth import bearer_token, get_current_session, get_owned_deployment
 
 logger = logging.getLogger("agentcloud.backend.sandbox_routes")
@@ -49,6 +57,13 @@ def set_sandbox_manager(manager: SandboxManager) -> None:
     _global_sandbox_manager = manager
 
 
+def _repo_name_for_id(id: str) -> str | None:
+    rec = durable_deployment_store.get(id)
+    if rec and isinstance(rec.repository, dict):
+        return rec.repository.get("name") or rec.repository.get("full_name")
+    return None
+
+
 def resolve_deployment(
     id: str,
     authorization: str = Header(default=""),
@@ -57,24 +72,26 @@ def resolve_deployment(
 ) -> Deployment | None:
     if _global_sandbox_manager is not None:
         return None
+    if id.startswith("ctr-") or durable_deployment_store.get(id) is not None:
+        return None
     token = bearer_token(authorization)
     session = get_current_session(token, sessions)
     return get_owned_deployment(id, session, store)
 
 
-def _sandbox_id(deployment: Deployment) -> str:
-    if not deployment.sandbox_id:
+def _sandbox_id(deployment: Deployment | None) -> str:
+    if not deployment or not deployment.sandbox_id:
         raise HTTPException(status_code=404, detail="This deployment has no active sandbox")
     return deployment.sandbox_id
 
 
-async def _proxy(client: DockerTesterClient, deployment: Deployment, suffix: str = "", params: dict | None = None):
+async def _proxy(client: DockerTesterClient, deployment: Deployment | None, suffix: str = "", params: dict | None = None):
     try:
         return await asyncio.to_thread(client.sandbox_get, _sandbox_id(deployment), suffix, params)
     except DockerTesterError as exc:
         if exc.status_code == 404:
             raise HTTPException(status_code=404, detail="Sandbox not found")
-        logger.warning("sandbox proxy failed", extra={"deployment_id": deployment.id, "suffix": suffix})
+        logger.warning("sandbox proxy failed", extra={"deployment_id": getattr(deployment, "id", None), "suffix": suffix})
         raise HTTPException(status_code=502, detail="Sandbox service unavailable")
 
 
@@ -93,6 +110,10 @@ async def get_sandbox_snapshot(
         except Exception as e:
             logger.error("Error retrieving snapshot for sandbox '%s': %s", id, e)
             raise HTTPException(status_code=500, detail=f"Failed to fetch sandbox snapshot: {e}")
+
+    live = await asyncio.to_thread(inspect_live_deployment, id, _repo_name_for_id(id))
+    if live:
+        return live
 
     return await _proxy(client, deployment)
 
@@ -116,6 +137,10 @@ async def get_sandbox_metrics(
             logger.error("Error fetching metrics for sandbox '%s': %s", id, e)
             raise HTTPException(status_code=500, detail=f"Failed to fetch sandbox metrics: {e}")
 
+    live_hist = await asyncio.to_thread(get_live_metrics_history, id, _repo_name_for_id(id), limit)
+    if live_hist is not None:
+        return live_hist if history else (live_hist[-1] if live_hist else {})
+
     return await _proxy(client, deployment, "/metrics", {"history": history, "limit": limit})
 
 
@@ -133,6 +158,10 @@ async def get_sandbox_processes(
         except Exception as e:
             logger.error("Error fetching processes for sandbox '%s': %s", id, e)
             raise HTTPException(status_code=500, detail=f"Failed to fetch sandbox processes: {e}")
+
+    live_procs = await asyncio.to_thread(get_live_processes, id, _repo_name_for_id(id))
+    if live_procs is not None:
+        return {"processes": live_procs}
 
     return await _proxy(client, deployment, "/processes")
 
@@ -162,6 +191,11 @@ async def get_sandbox_logs(
             logger.error("Error fetching logs for sandbox '%s': %s", id, e)
             raise HTTPException(status_code=500, detail=f"Failed to fetch sandbox logs: {e}")
 
+    live = await asyncio.to_thread(inspect_live_deployment, id, _repo_name_for_id(id))
+    if live and live.get("raw_logs"):
+        lines = [ln for ln in live["raw_logs"].splitlines() if ln.strip()]
+        return {"logs": lines[-limit:]}
+
     params = {"limit": limit, "offset": offset}
     if service:
         params["service"] = service
@@ -185,6 +219,10 @@ async def get_sandbox_timeline(
             logger.error("Error fetching timeline for sandbox '%s': %s", id, e)
             raise HTTPException(status_code=500, detail=f"Failed to fetch sandbox timeline: {e}")
 
+    live_hist = await asyncio.to_thread(get_live_metrics_history, id, _repo_name_for_id(id), 50)
+    if live_hist is not None:
+        return {"timeline": live_hist}
+
     return await _proxy(client, deployment, "/timeline")
 
 
@@ -202,6 +240,10 @@ async def get_sandbox_security(
         except Exception as e:
             logger.error("Error fetching security state for sandbox '%s': %s", id, e)
             raise HTTPException(status_code=500, detail=f"Failed to fetch security state: {e}")
+
+    live_sec = await asyncio.to_thread(get_live_security_controls, id, _repo_name_for_id(id))
+    if live_sec is not None:
+        return {"controls": live_sec}
 
     return await _proxy(client, deployment, "/security")
 

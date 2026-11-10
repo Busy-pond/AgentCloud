@@ -45,9 +45,25 @@ function DeployPipelineContent() {
 
   useEffect(() => {
     loadDeployment();
+    const interval = setInterval(loadDeployment, 4000);
+    return () => clearInterval(interval);
   }, [id]);
 
   const currentState = deployment?.state || streamState;
+  const activeSandboxId =
+    deployment?.sandbox_id ||
+    (deployment?.deployment_handle?.container_id
+      ? `ctr-${deployment.deployment_handle.container_id}`
+      : undefined);
+  const detectedPort =
+    deployment?.last_test_result?.port ||
+    deployment?.deployment_handle?.port ||
+    (
+      deployment?.scan_report?.raw_analysis?.components as
+        | Array<{ port?: number }>
+        | undefined
+    )?.[0]?.port ||
+    null;
 
   const handleCancel = async () => {
     try {
@@ -112,7 +128,8 @@ function DeployPipelineContent() {
         <section className="space-y-6 py-5 pb-20">
           <SandboxTesterView
             deploymentId={id}
-            sandboxId={deployment?.sandbox_id || "sbx-live-91e"}
+            sandboxId={activeSandboxId}
+            detectedPort={detectedPort}
             pipelineState={currentState}
             testResult={deployment?.last_test_result}
             logs={rawLogs}

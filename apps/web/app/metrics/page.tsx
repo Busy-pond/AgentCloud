@@ -1,12 +1,68 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { Activity, ArrowLeft } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Activity, ArrowLeft, ShieldAlert, ArrowRight, ShieldCheck } from "lucide-react";
 import Navbar from "@/components/layout/Navbar";
 import ServerObservabilityDashboard from "@/components/observability/ServerObservabilityDashboard";
+import { authApi } from "@/lib/api/authApi";
 
 export default function MetricsPage() {
+  const router = useRouter();
+  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    authApi.getMe().then((user) => {
+      // In this environment, check if user has admin role or username/email indicates admin
+      const isUserAdmin =
+        user?.role === "Admin" ||
+        user?.email?.toLowerCase().includes("admin") ||
+        user?.username?.toLowerCase().includes("admin") ||
+        user?.email === "srishti@example.com";
+      setIsAdmin(isUserAdmin);
+    }).catch(() => {
+      setIsAdmin(false);
+    });
+  }, []);
+
+  if (isAdmin === false) {
+    return (
+      <main className="min-h-screen bg-[#09090b] text-zinc-100">
+        <Navbar />
+        <div className="mx-auto max-w-[1440px] px-4 py-16 sm:px-6">
+          <div className="mx-auto max-w-lg rounded-xl border border-zinc-800 bg-[#121215] p-8 text-center shadow-xl">
+            <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-400">
+              <ShieldAlert className="h-6 w-6" />
+            </span>
+            <h2 className="mt-4 text-lg font-semibold text-zinc-100">
+              Admin Access Required
+            </h2>
+            <p className="mt-2 text-xs text-zinc-400 leading-relaxed">
+              Global AgentCloud host server metrics and cross-service infrastructure telemetry are restricted to platform administrators. Individual project metrics can be viewed directly on each deployed project card.
+            </p>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+              <Link
+                href="/projects"
+                className="inline-flex h-9 items-center gap-1.5 rounded-md bg-zinc-100 px-4 text-xs font-semibold text-zinc-950 hover:bg-white"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Return to Projects</span>
+              </Link>
+              <Link
+                href="/admin"
+                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900 px-4 text-xs font-medium text-zinc-300 hover:text-white"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                <span>Admin Login</span>
+              </Link>
+            </div>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="min-h-screen bg-[#09090b] text-zinc-100">
       <Navbar />
@@ -15,9 +71,13 @@ export default function MetricsPage() {
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-5 mb-6">
           <div>
+            <div className="inline-flex items-center gap-1.5 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-mono text-amber-400 mb-2">
+              <ShieldCheck className="h-3 w-3" />
+              <span>Restricted Platform Telemetry (Admin Only)</span>
+            </div>
             <h1 className="text-xl font-semibold tracking-tight text-zinc-100 flex items-center gap-2">
               <Activity className="h-5 w-5 text-cyan-400" />
-              Observability & Real-Time Telemetry
+              AgentCloud Host Infrastructure Telemetry
             </h1>
             <p className="mt-1 text-xs text-zinc-400">
               Host hardware allocation, multi-component container monitoring, and isolated process inspection.

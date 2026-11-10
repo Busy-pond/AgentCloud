@@ -21,6 +21,7 @@ export interface UserResponse {
   email: string;
   username: string;
   is_active: boolean;
+  role?: string;
   created_at: string;
 }
 

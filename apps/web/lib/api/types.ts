@@ -15,6 +15,8 @@ export type DeploymentState =
   | "BLOCKED"
   | "DEPLOYING"
   | "RUNNING"
+  | "LIVE"
+  | "STOPPED"
   | "FAILED"
   | "ERROR"
   | "CANCELLING"
@@ -42,6 +44,8 @@ export interface ComponentClassification {
   language?: string;
   port?: number;
   entry_point?: string;
+  root?: string;
+  start_command?: string | null;
   dockerfile_present?: boolean;
 }
 
@@ -133,12 +137,19 @@ export interface TestResult {
   test_suite?: string | null;
   error_summary?: string | null;
   port?: number | null;
+  probe_status?: string | null;
+  probe_status_code?: number | null;
+  probe_latency_ms?: number | null;
+  probe_target?: string | null;
+  bind_address?: string | null;
 }
 
 export interface DeploymentHandle {
   deployment_id: string;
   artifact_hash: string;
   container_id?: string | null;
+  container_name?: string | null;
+  port?: number | null;
   url?: string | null;
   health_status: "HEALTHY" | "UNHEALTHY" | "UNKNOWN";
   metadata?: Record<string, unknown>;
@@ -172,6 +183,7 @@ export interface DeploymentRecord {
   url?: string | null;
   requires_manual_approval?: boolean;
   approved_by?: string | null;
+  events?: Array<{ stage?: string; status?: string; message?: string; timestamp?: string }>;
   created_at?: string;
   updated_at?: string;
 }
@@ -184,7 +196,7 @@ export interface Project {
   updated: string;
   repo: string;
   deployment_id?: string;
-  url?: string;
+  url?: string | null;
   state?: DeploymentState;
   issues_count?: number;
   fixed_count?: number;

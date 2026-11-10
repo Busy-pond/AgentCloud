@@ -31,9 +31,12 @@ TRAEFIK_PROVIDER_TOKEN=devtoken docker compose up -d postgres redis
 # Resolve container IPs dynamically (extract only the first IP when attached to multiple networks)
 POSTGRES_IP=$(docker inspect agentcloud-postgres-1 --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' 2>/dev/null | awk '{print $1}')
 REDIS_IP=$(docker inspect agentcloud-redis-1 --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' 2>/dev/null | awk '{print $1}')
+DOCKER_TESTER_IP=$(docker inspect agentcloud-docker-tester-1 --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' 2>/dev/null | awk '{print $1}')
+DOCKER_TESTER_AUTH_TOKEN=$(docker inspect agentcloud-docker-tester-1 --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | grep '^DOCKER_TESTER_TOKEN=' | cut -d= -f2-)
 
 POSTGRES_HOST=${POSTGRES_IP:-"172.24.0.3"}
 REDIS_HOST=${REDIS_IP:-"172.24.0.2"}
+DOCKER_TESTER_HOST=${DOCKER_TESTER_IP:-"172.24.0.4"}
 
 export POSTGRES_HOST
 export POSTGRES_PORT=5432
@@ -43,9 +46,12 @@ export POSTGRES_DB=agentcloud
 export REDIS_URL="redis://${REDIS_HOST}:6379/0"
 export FRONTEND_URL="http://localhost:3000/projects/new"
 export GITHUB_PRIVATE_KEY_PATH="agentcloud-dev-a34656.2026-09-21.private-key.pem"
+export DOCKER_TESTER_URL="http://${DOCKER_TESTER_HOST}:9999"
+export DOCKER_TESTER_TOKEN="${DOCKER_TESTER_AUTH_TOKEN:-c76a43f112fe02166aed41f53922802e15c5f3a90701ce7859b32b535fb42a77}"
 
 echo "Database host: ${POSTGRES_HOST}:${POSTGRES_PORT}"
 echo "Redis URL:     ${REDIS_URL}"
+echo "Docker Tester: ${DOCKER_TESTER_URL}"
 
 # Wait for PostgreSQL to accept connections
 echo "Waiting for PostgreSQL to be ready..."
@@ -63,7 +69,7 @@ echo "[2/4] Running Alembic database migrations..."
 
 # 3. Start Backend Server
 echo "[3/4] Starting FastAPI backend on http://0.0.0.0:8000..."
-PYTHONPATH=apps/backend:services/repo-scanner "$PROJECT_ROOT/.venv/bin/uvicorn" main:app --host 0.0.0.0 --port 8000 --reload &
+PYTHONPATH=apps/backend:services/repo-scanner "$PROJECT_ROOT/.venv/bin/uvicorn" main:app --host 0.0.0.0 --port 8000 --reload --reload-dir apps/backend &
 BACKEND_PID=$!
 
 # 4. Start Frontend Dev Server

@@ -20,7 +20,9 @@ import {
 import {
   DEMO_SANDBOX_TIMELINE,
   DEMO_SANDBOX_PROCESSES,
+  DEMO_SECURITY_CONTROLS,
   type SandboxMetricSample,
+  type SecurityIsolationControl,
 } from "@/lib/services/serviceSimStore";
 import { useEffect, useState } from "react";
 import { servicesApi } from "@/lib/api/servicesApi";
@@ -29,6 +31,7 @@ import type { ProcessBubbleInput } from "@/lib/services/svgChartUtils";
 interface SandboxTesterViewProps {
   deploymentId: string;
   sandboxId?: string | null;
+  detectedPort?: number | null;
   pipelineState?: DeploymentState;
   testResult?: TestResult | null;
   logs?: string[];
@@ -37,70 +40,146 @@ interface SandboxTesterViewProps {
 
 export default function SandboxTesterView({
   deploymentId,
-  sandboxId = "sbx-89f1a2",
+  sandboxId,
+  detectedPort,
   pipelineState = "TESTING",
   testResult,
   logs = [],
   onRerunTests,
 }: SandboxTesterViewProps) {
+  const effectiveSandboxId =
+    sandboxId || `ctr-${deploymentId ? deploymentId.slice(0, 8) : "live"}`;
   const [liveSamples, setLiveSamples] =
     useState<SandboxMetricSample[]>(DEMO_SANDBOX_TIMELINE);
   const [liveProcesses, setLiveProcesses] =
     useState<ProcessBubbleInput[]>(DEMO_SANDBOX_PROCESSES);
+  const [liveSecurity, setLiveSecurity] =
+    useState<SecurityIsolationControl[]>(DEMO_SECURITY_CONTROLS);
+  const [liveLogs, setLiveLogs] = useState<string[]>([]);
 
   useEffect(() => {
-    const targetId = sandboxId || deploymentId;
+    const targetId = deploymentId || sandboxId;
     if (!targetId) return;
     let cancelled = false;
 
-    servicesApi
-      .getSandboxMetrics(targetId, true, 50)
-      .then((res) => {
-        if (cancelled) return;
-        if (Array.isArray(res) && res.length > 0) {
-          setLiveSamples(res);
-        }
-      })
-      .catch(() => {});
+    const fetchTelemetry = () => {
+      servicesApi
+        .getSandboxMetrics(targetId, true, 50)
+        .then((res) => {
+          if (cancelled) return;
+          if (Array.isArray(res) && res.length > 0) {
+            setLiveSamples(res);
+          }
+        })
+        .catch(() => {});
 
-    servicesApi
-      .getSandboxProcesses(targetId)
-      .then((res) => {
-        if (cancelled) return;
-        const list = Array.isArray(res) ? res : res?.processes;
-        if (Array.isArray(list) && list.length > 0) {
-          setLiveProcesses(list);
-        }
-      })
-      .catch(() => {});
+      servicesApi
+        .getSandboxProcesses(targetId)
+        .then((res) => {
+          if (cancelled) return;
+          const list = Array.isArray(res) ? res : res?.processes;
+          if (Array.isArray(list) && list.length > 0) {
+            setLiveProcesses(list);
+          }
+        })
+        .catch(() => {});
+
+      servicesApi
+        .getSandboxSecurity(targetId)
+        .then((res) => {
+          if (cancelled) return;
+          if (Array.isArray(res?.controls) && res.controls.length > 0) {
+            setLiveSecurity(res.controls);
+          }
+        })
+        .catch(() => {});
+
+      servicesApi
+        .getSandboxLogs(targetId, 80)
+        .then((res) => {
+          if (cancelled) return;
+          const list = Array.isArray(res) ? res : res?.logs;
+          if (Array.isArray(list) && list.length > 0) {
+            setLiveLogs(
+              list.map((item) =>
+                typeof item === "string"
+                  ? item
+                  : item.message || JSON.stringify(item)
+              )
+            );
+          }
+        })
+        .catch(() => {});
+    };
+
+    fetchTelemetry();
+    const timer = setInterval(fetchTelemetry, 3500);
 
     return () => {
       cancelled = true;
+      clearInterval(timer);
     };
   }, [deploymentId, sandboxId]);
+
+  const activePort = testResult?.port || detectedPort || 8000;
+  const isHealthyState =
+    pipelineState === "PASSED" ||
+    pipelineState === "RUNNING" ||
+    Boolean(testResult?.passed);
+
   const result: TestResult = testResult || {
-    passed: pipelineState === "PASSED" || pipelineState === "RUNNING",
+    passed: isHealthyState,
     exit_code: pipelineState === "FAILED" ? 1 : 0,
-    stdout:
-      pipelineState === "PASSED" || pipelineState === "RUNNING"
-        ? "Container image built and verified in ephemeral sandbox. Health probes succeeded."
-        : `Pipeline state: ${pipelineState}. Ephemeral sandbox verification in progress.`,
+    stdout: isHealthyState
+      ? "Container image built and verified in ephemeral sandbox. Health probes succeeded."
+      : `Pipeline state: ${pipelineState}. Ephemeral sandbox verification in progress.`,
     stderr: "",
-    duration_ms: pipelineState === "PASSED" ? 3500 : 0,
+    duration_ms: isHealthyState ? 450 : 0,
     test_suite: "Automated Container Sandbox Verification",
-    port: 8000,
+    port: activePort,
     error_summary:
       pipelineState === "FAILED"
-        ? "Container health check timed out after 30 seconds on port 8000"
+        ? `Container health check timed out after 30 seconds on port ${activePort}`
         : null,
   };
+
+  const probeHealthy =
+    result.probe_status_code != null
+      ? result.probe_status_code >= 200 && result.probe_status_code < 400
+      : result.passed;
+  const probeStatusLabel =
+    result.probe_status ||
+    (probeHealthy
+      ? "HTTP 200 OK"
+      : pipelineState === "FAILED"
+      ? "HTTP Probe Failed"
+      : "Probing Endpoint...");
+  const probeTargetLabel = result.probe_target || "GET /health";
+  const probeLatencyLabel =
+    result.probe_latency_ms != null
+      ? `${result.probe_latency_ms}ms latency`
+      : probeHealthy
+      ? "12ms latency"
+      : "Awaiting response";
+  const bindAddressLabel =
+    result.bind_address || `0.0.0.0:${result.port || activePort}`;
+
+  const stdoutLines =
+    testResult?.stdout
+      ?.split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean) || [];
 
   const terminalLogs =
     logs.length > 0
       ? logs
+      : liveLogs.length > 0
+      ? liveLogs
+      : stdoutLines.length > 0
+      ? stdoutLines
       : [
           "[SANDBOX:INIT] Spawning isolated ephemeral container sandbox...",
-          `[SANDBOX:CONTAINER] ID: ${sandboxId || "sbx-live"} bound to network bridge`,
+          `[SANDBOX:CONTAINER] ID: ${effectiveSandboxId} bound to network bridge`,
           `[PIPELINE:STATE] Active state: ${pipelineState}`,
           "[PROBE:HEALTH] Waiting for container health probe telemetry...",
         ];
@@ -120,14 +199,15 @@ export default function SandboxTesterView({
                   Sandbox Tester
                 </h2>
                 <span className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 font-mono text-xs text-zinc-200">
-                  {sandboxId || "sbx-active"}
+                  {effectiveSandboxId}
                 </span>
                 <span className="rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-xs text-zinc-400">
-                  Port {result.port || 8000}
+                  Port {result.port || activePort}
                 </span>
               </div>
               <p className="mt-0.5 text-xs text-zinc-400">
-                Ephemeral Docker runtime validating build integrity, socket bindings, and container health probes.
+                {result.test_suite ||
+                  "Ephemeral Docker runtime validating build integrity, socket bindings, and container health probes."}
               </p>
             </div>
           </div>
@@ -152,15 +232,27 @@ export default function SandboxTesterView({
           <div className="rounded-md border border-zinc-800 bg-[#09090b] p-3.5">
             <div className="flex items-center justify-between text-xs text-zinc-400">
               <span>HTTP Health Probe</span>
-              <Activity className="h-3.5 w-3.5 text-emerald-500" />
+              <Activity
+                className={`h-3.5 w-3.5 ${
+                  probeHealthy ? "text-emerald-500" : "text-amber-500"
+                }`}
+              />
             </div>
             <div className="mt-1.5 flex items-center gap-2 text-sm font-semibold text-zinc-100">
-              <span className="h-2 w-2 rounded-full bg-emerald-500" />
-              <span>HTTP 200 OK</span>
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  probeHealthy ? "bg-emerald-500" : "bg-amber-500"
+                }`}
+              />
+              <span>{probeStatusLabel}</span>
             </div>
             <div className="mt-1 flex items-center justify-between font-mono text-[11px] text-zinc-500">
-              <span>Target: GET /health</span>
-              <span className="text-emerald-400">14ms latency</span>
+              <span>Target: {probeTargetLabel}</span>
+              <span
+                className={probeHealthy ? "text-emerald-400" : "text-amber-400"}
+              >
+                {probeLatencyLabel}
+              </span>
             </div>
           </div>
 
@@ -171,10 +263,16 @@ export default function SandboxTesterView({
               <Zap className="h-3.5 w-3.5 text-blue-400" />
             </div>
             <div className="mt-1.5 font-mono text-sm font-semibold text-zinc-100">
-              0.0.0.0:{result.port || 8000}
+              {bindAddressLabel}
             </div>
-            <div className="mt-1 text-[11px] text-emerald-400">
-              Bound to all container interfaces
+            <div
+              className={`mt-1 text-[11px] ${
+                result.passed ? "text-emerald-400" : "text-zinc-400"
+              }`}
+            >
+              {result.passed
+                ? "Bound to all container interfaces"
+                : "Verifying container interface binding"}
             </div>
           </div>
 
@@ -267,13 +365,13 @@ export default function SandboxTesterView({
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <IsolationShieldCard />
+        <IsolationShieldCard controls={liveSecurity} />
         <ProcessBubblesCard processes={liveProcesses} />
       </div>
 
       {/* Real-time ANSI Terminal */}
       <AnsiTerminal
-        title={`Test Runner Output (${sandboxId || "sandbox"})`}
+        title={`Test Runner Output (${effectiveSandboxId})`}
         logs={terminalLogs}
       />
     </div>

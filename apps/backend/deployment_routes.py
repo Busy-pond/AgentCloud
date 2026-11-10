@@ -223,17 +223,22 @@ async def list_deployments(
     seen_ids = set()
 
     # 1. Include all durable orchestrated deployments
+    from live_container_inspector import inspect_live_deployment
     for d in deployment_store.list_all():
         repo_name = d.repository.get("name") or d.repository.get("full_name") or "app"
         slug = make_slug(repo_name, d.id)
         state_str = d.state.value if isinstance(d.state, Enum) else str(d.state)
+        app_url = settings.get_app_url(slug)
+        live_info = await asyncio.to_thread(inspect_live_deployment, d.id, repo_name, app_url)
+        if live_info and live_info["state"] == "RUNNING":
+            state_str = "RUNNING"
         seen_ids.add(d.id)
         results.append({
             "id": d.id,
             "slug": slug,
             "state": state_str,
             "repository": d.repository,
-            "url": settings.get_app_url(slug),
+            "url": app_url,
             "created_at": d.created_at.isoformat() if hasattr(d, "created_at") and d.created_at else None,
             "updated_at": d.updated_at.isoformat() if hasattr(d, "updated_at") and d.updated_at else None,
         })
@@ -265,13 +270,31 @@ async def get_deployment(
     # 1. Check DurableDeploymentStore (used by orchestrator)
     record = deployment_store.get(deployment_id)
     if record:
+        from live_container_inspector import inspect_live_deployment
         repo_name = record.repository.get("name") or record.repository.get("full_name") or "app"
         slug = make_slug(repo_name, record.id)
+        app_url = settings.get_app_url(slug)
         scan_dict = serialize_obj(record.scan_report)
         test_dict = serialize_obj(record.last_test_result)
         handle_dict = serialize_obj(record.deployment_handle)
-        events_list = serialize_obj(record.events)
+        events_list = serialize_obj(record.events) or []
         state_str = record.state.value if isinstance(record.state, Enum) else str(record.state)
+        sandbox_id = record.sandbox_id
+
+        live_info = await asyncio.to_thread(inspect_live_deployment, record.id, repo_name, app_url)
+        if live_info:
+            sandbox_id = sandbox_id or live_info["sandbox_id"]
+            if live_info["state"] == "RUNNING":
+                state_str = "RUNNING"
+            test_dict = live_info["last_test_result"]
+            handle_dict = live_info["deployment_handle"]
+            if isinstance(scan_dict, dict):
+                raw_analysis = scan_dict.get("raw_analysis")
+                if isinstance(raw_analysis, dict):
+                    comps = raw_analysis.get("components")
+                    if isinstance(comps, list) and len(comps) > 0 and isinstance(comps[0], dict):
+                        if not comps[0].get("port"):
+                            comps[0]["port"] = live_info["port"]
 
         return {
             "id": record.id,
@@ -280,13 +303,13 @@ async def get_deployment(
             "state": state_str,
             "version": record.version,
             "initial_commit_sha": record.initial_commit_sha or "HEAD",
-            "sandbox_id": record.sandbox_id,
-            "error": record.error,
+            "sandbox_id": sandbox_id,
+            "error": None if state_str == "RUNNING" else record.error,
             "scan_report": scan_dict,
             "last_test_result": test_dict,
             "deployment_handle": handle_dict,
-            "url": settings.get_app_url(slug) if state_str in {"RUNNING", "DEPLOYING", "DEPLOYED"} else "",
-            "events": events_list or [],
+            "url": app_url if state_str in {"RUNNING", "DEPLOYING", "DEPLOYED"} else "",
+            "events": events_list,
             "created_at": record.created_at.isoformat() if hasattr(record.created_at, "isoformat") else str(record.created_at),
             "updated_at": record.updated_at.isoformat() if hasattr(record.updated_at, "isoformat") else str(record.updated_at),
         }
@@ -357,17 +380,22 @@ async def stream_deployment_progress(deployment_id: str) -> StreamingResponse:
         raise HTTPException(status_code=404, detail="Deployment not found")
 
     async def event_generator():
+        from live_container_inspector import inspect_live_deployment
+        repo_name = record.repository.get("name") or record.repository.get("full_name") or "app"
+        live_info = await asyncio.to_thread(inspect_live_deployment, record.id, repo_name)
+        live_state = live_info["state"] if live_info and live_info["state"] == "RUNNING" else record.state
         initial_payload = {
             "deployment_id": record.id,
             "event": "SNAPSHOT",
             "data": {
-                "state": record.state,
+                "state": live_state,
                 "version": record.version,
                 "remediation_history_count": len(record.remediation_history),
-                "error": record.error,
+                "error": None if live_state == "RUNNING" else record.error,
+                "message": live_info["raw_logs"] if live_info else None,
             },
         }
-        yield f"data: {json.dumps(initial_payload)}\n\n"
+        yield f"data: {json.dumps(initial_payload, default=str)}\n\n"
 
         async for event in event_broker.subscribe(deployment_id):
             yield f"data: {json.dumps(event)}\n\n"
@@ -528,10 +556,18 @@ async def submit_secrets(
         raise HTTPException(status_code=400, detail=str(exc))
 
     durable = deployment_store.get(deployment.id)
+    app_url = ""
     if durable:
         if not hasattr(durable, "secrets") or not isinstance(durable.secrets, dict):
             durable.secrets = {}
         durable.secrets.update(body.values)
+        from live_container_inspector import inspect_live_deployment
+        repo_name = durable.repository.get("name") or durable.repository.get("full_name") or "app"
+        slug = make_slug(repo_name, durable.id)
+        app_url = settings.get_app_url(slug)
+        live_info = await asyncio.to_thread(inspect_live_deployment, durable.id, repo_name, app_url)
+    else:
+        live_info = None
 
     try:
         updated = orchestrator.secrets_submitted(deployment.id)
@@ -547,8 +583,18 @@ async def submit_secrets(
         current_state = deployment.state.value if hasattr(deployment.state, "value") else str(deployment.state)
         analysis_data = getattr(deployment, "analysis", {}) or {}
 
+    if live_info and live_info.get("state") == "RUNNING":
+        current_state = "RUNNING"
+
     # Only key names ever leave the server.
-    return {"keys": keys, "missing": missing_secret_keys(analysis_data, keys), "state": current_state}
+    payload = {
+        "keys": keys,
+        "missing": missing_secret_keys(analysis_data, keys),
+        "state": current_state,
+    }
+    if app_url:
+        payload["url"] = app_url
+    return payload
 
 
 # -- runtime control -------------------------------------------------------------------

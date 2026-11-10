@@ -36,15 +36,25 @@ export const DEPLOY_STAGES: DeployStageMeta[] = [
 export function DeploymentStageRail({
   activeIdx,
   onSelectStage,
+  port = 8080,
+  readinessScore = 94,
 }: {
   activeIdx: number;
   onSelectStage?: (idx: number) => void;
+  port?: number;
+  readinessScore?: number;
 }) {
   return (
     <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
       {DEPLOY_STAGES.map((st, idx) => {
         const isDone = idx < activeIdx || activeIdx === DEPLOY_STAGES.length - 1;
         const isCurrent = idx === activeIdx && activeIdx < DEPLOY_STAGES.length - 1;
+        const dynamicSub =
+          st.key === 'VERIFICATION_PASSED'
+            ? `200 OK · readiness ${readinessScore}/100`
+            : st.key === 'DEPLOYING_APPLICATION'
+            ? `Promoting container to :${port}`
+            : st.sub;
 
         return (
           <div
@@ -75,7 +85,7 @@ export function DeploymentStageRail({
                 {st.label}
               </div>
               <div className="text-[10px] font-mono text-zinc-400 mt-0.5 line-clamp-1">
-                {st.sub}
+                {dynamicSub}
               </div>
             </div>
             <div className="mt-2 pt-1.5 border-t border-zinc-800/80 text-[10px] font-mono text-emerald-400">
@@ -162,12 +172,48 @@ export function ConfettiBurst({ active }: { active: boolean }) {
   );
 }
 
+export interface LiveStackCardItem {
+  category: string;
+  badge: string;
+  title: string;
+  subtitle?: string;
+  fillClass?: string;
+}
+
+const DEFAULT_STACK_CARDS: LiveStackCardItem[] = [
+  {
+    category: 'Application Component',
+    badge: '● awaiting scan',
+    title: 'Loading Repo Scanner AST...',
+    subtitle: 'Inspecting repository manifest & entrypoints',
+    fillClass: 'w-2/3',
+  },
+  {
+    category: 'Database Binding',
+    badge: '● awaiting scan',
+    title: 'Loading Database Detection...',
+    subtitle: 'Checking ORM & driver dependencies',
+    fillClass: 'w-3/4',
+  },
+  {
+    category: 'Environment & Infra',
+    badge: '● awaiting scan',
+    title: 'Loading Infrastructure...',
+    subtitle: 'Checking Dockerfiles & required env vars',
+    fillClass: 'w-1/2',
+  },
+];
+
 export function VerifiedLiveAppCard({
   url = 'https://tasktrack.apps.agentcloud.dev',
   displayUrl,
   repoName = 'acme/tasktrack',
   branch = 'main',
   score = 94,
+  port = 3000,
+  probeStatus = '200 OK',
+  probeLatencyMs = 11.4,
+  stackCards = DEFAULT_STACK_CARDS,
   celebrate = false,
 }: {
   url?: string;
@@ -175,6 +221,10 @@ export function VerifiedLiveAppCard({
   repoName?: string;
   branch?: string;
   score?: number;
+  port?: number;
+  probeStatus?: string;
+  probeLatencyMs?: number;
+  stackCards?: LiveStackCardItem[];
   celebrate?: boolean;
 }) {
   return (
@@ -193,7 +243,9 @@ export function VerifiedLiveAppCard({
           <p className="text-xs font-mono text-zinc-400">
             Branch <code className="text-zinc-200">{branch}</code> · Readiness{' '}
             <strong className="text-emerald-400">{score}/100</strong> · Health check{' '}
-            <strong className="text-emerald-400">200 OK (11.4ms)</strong>
+            <strong className="text-emerald-400">
+              {probeStatus} ({probeLatencyMs}ms)
+            </strong>
           </p>
         </div>
 
@@ -222,43 +274,34 @@ export function VerifiedLiveAppCard({
             <Lock className="h-3 w-3 text-emerald-400" />
             <span className="truncate">{displayUrl || url}</span>
           </div>
-          <span className="text-[11px] font-mono text-emerald-400">TLS 1.3 · :8080</span>
+          <span className="text-[11px] font-mono text-emerald-400">
+            TLS 1.3 · :{port}
+          </span>
         </div>
 
-        {/* Simulated Live App Canvas */}
+        {/* Live App Stack Architecture Canvas */}
         <div className="p-5 grid grid-cols-1 md:grid-cols-3 gap-4 bg-[#09090b]">
-          <div className="rounded border border-zinc-800/90 bg-[#121215] p-3.5 space-y-2">
-            <div className="flex items-center justify-between text-xs font-mono text-zinc-400">
-              <span>Frontend Service</span>
-              <span className="text-emerald-400">● nginx:80</span>
+          {stackCards.map((card, idx) => (
+            <div
+              key={idx}
+              className="rounded border border-zinc-800/90 bg-[#121215] p-3.5 space-y-2"
+            >
+              <div className="flex items-center justify-between text-xs font-mono text-zinc-400">
+                <span>{card.category}</span>
+                <span className="text-emerald-400">{card.badge}</span>
+              </div>
+              <div className="text-sm font-semibold text-zinc-100">
+                {card.title}
+              </div>
+              {card.subtitle ? (
+                <div className="text-[11px] font-mono text-zinc-400 truncate">
+                  {card.subtitle}
+                </div>
+              ) : (
+                <div className={`h-1.5 ${card.fillClass || 'w-2/3'} rounded bg-zinc-800`} />
+              )}
             </div>
-            <div className="text-sm font-semibold text-zinc-100">
-              React 18 + Vite SPA
-            </div>
-            <div className="h-1.5 w-2/3 rounded bg-zinc-800" />
-          </div>
-
-          <div className="rounded border border-zinc-800/90 bg-[#121215] p-3.5 space-y-2">
-            <div className="flex items-center justify-between text-xs font-mono text-zinc-400">
-              <span>Backend API</span>
-              <span className="text-emerald-400">● uvicorn:8000</span>
-            </div>
-            <div className="text-sm font-semibold text-zinc-100">
-              FastAPI + SQLAlchemy
-            </div>
-            <div className="h-1.5 w-3/4 rounded bg-zinc-800" />
-          </div>
-
-          <div className="rounded border border-zinc-800/90 bg-[#121215] p-3.5 space-y-2">
-            <div className="flex items-center justify-between text-xs font-mono text-zinc-400">
-              <span>Database Engine</span>
-              <span className="text-emerald-400">● pg_isready</span>
-            </div>
-            <div className="text-sm font-semibold text-zinc-100">
-              PostgreSQL 16 Alpine
-            </div>
-            <div className="h-1.5 w-1/2 rounded bg-zinc-800" />
-          </div>
+          ))}
         </div>
       </div>
     </div>
