@@ -82,3 +82,9 @@ The **Docker Tester** service provides the isolated execution runtime foundation
 ### 6. User Interfaces (`apps/web` & `apps/frontend`)
 - **Next.js Web App (`apps/web`)**: Production web dashboard with project wizards, deployment pipeline views, and settings.
 - **Streamlit Console (`apps/frontend`)**: Observability cockpit with live CPU/memory charts, process monitors, and test runner terminal streaming.
+
+### 7. Observability (added 2026-11-11)
+- **Per-project:** the backend's `live_container_inspector.py` reads the app container directly (Docker stats, top, inspect) and probes `/health` through Traefik. The web app shows this on `/projects/[id]` for deployed projects, with the deployment pipeline collapsed behind a button.
+- **Platform:** docker-tester samples host and container metrics (`/metrics/server`); the backend proxies them at `/observability/*` for the admin views.
+- **Confirmation:** after secrets are saved, the web app routes to `/projects/[id]/live`, which shows the public link.
+- See [Observability & Monitoring](../features/observability.md) for details and known gaps.

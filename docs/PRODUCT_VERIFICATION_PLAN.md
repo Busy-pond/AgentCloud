@@ -122,8 +122,30 @@ PYTHONPATH=. .venv/bin/pytest services/repo-scanner/tests -v
 
 ---
 
-## 6. Verification Status Summary
+## 6. Observability Verification (added 2026-11-11)
 
-| Check Date | Environment | Monorepo Unit Pass Rate | Integration Pass Rate | Status |
-| :---: | :---: | :---: | :---: | :---: |
-| **Current Baseline** | Linux / Python 3.12 (`.venv`) | **160 / 160 (100%)** | **8 / 8 (100%)** | **READY / VERIFIED** |
+1. `GET /readyz` reports `database`, `redis` and `docker_tester` all `ok`.
+2. For a running deployment, `GET /deployments/{id}` returns `state: RUNNING`, `sandbox_id: ctr-...`, and `last_test_result` with `probe_status`, `probe_latency_ms` and `port`.
+3. `GET /sandboxes/{id}/metrics?history=true`, `/processes`, `/security` and `/logs` return live container data.
+4. `/projects/{id}` for a deployed project opens on observability, with the pipeline collapsed. A non-deployed project opens on the scan view.
+5. Saving secrets on a running deployment routes to `/projects/{id}/live`.
+6. `GET /observability/server` returns host and component samples (needs `DOCKER_TESTER_URL` and `DOCKER_TESTER_TOKEN`).
+7. **Open check:** unauthenticated requests to `/deployments/*` and `/observability/*` should return 401/403. They currently succeed (tracked in `LEFTOVER_WORK.md`).
+
+---
+
+## 7. Verification Status Summary
+
+Re-measured 2026-11-11 (Linux / Python 3.12 `.venv`):
+
+| Suite | Result |
+| :--- | :---: |
+| Web (Vitest) | 66 / 66 pass |
+| Web typecheck (`tsc --noEmit`) | 0 errors |
+| repo-scanner | 57 / 57 pass |
+| docker-tester unit | 151 pass, 2 fail (Traefik feed) |
+| Backend | 90 pass, 10 fail |
+| Docker integration | Not re-run (CI only) |
+
+The earlier "160 / 160, READY / VERIFIED" baseline no longer holds for the backend. Status: **not
+ready for external users** until the P0 items in `LEFTOVER_WORK.md` are done.

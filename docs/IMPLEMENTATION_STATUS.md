@@ -1,6 +1,6 @@
 # Project Implementation Status
 
-What is built across AgentCloud, as of the deployment-pipeline work (Milestones 0–8).
+What is built across AgentCloud, as of the deployment-pipeline work (Milestones 0–8) and the observability work of 2026-11-11.
 
 ## Frontend (`apps/frontend`)
 
@@ -14,6 +14,19 @@ What is built across AgentCloud, as of the deployment-pipeline work (Milestones 
 - The older dashboard pages (metrics, git ops, testing) still show demo data where no live
   endpoint exists.
 
+## Web app (`apps/web`)
+
+- Next.js 15 app with a project list, creation wizard, and a per-project workspace
+  (scan, sandbox & pipeline, AI fixes, settings & secrets, live confirmation).
+- A deployed project opens on **observability**: live health probe, CPU/memory/PID charts,
+  processes, isolation controls and logs. The pipeline and AST scan are collapsed behind buttons.
+- Stack, database, port and container details come from the scanner output and the live
+  container, not from hardcoded text.
+- Saving secrets routes to a confirmation page (`/projects/[id]/live`) with the public link.
+- Typecheck clean; 13 Vitest files / 66 tests pass.
+- `/admin` still shows sample data for users, sandboxes and LLM usage. The `/metrics` admin check
+  is client-side only.
+
 ## Backend + worker (`apps/backend`)
 
 - Postgres persistence (SQLAlchemy + Alembic): sessions, deployments, deployment_events,
@@ -25,6 +38,13 @@ What is built across AgentCloud, as of the deployment-pipeline work (Milestones 
 - Security: OAuth-during-install verification plus CSRF state, bearer sessions with a 24 h
   expiry, ownership checks on every resource, rate limits, per-user caps, generic error bodies,
   and JSON logs with token redaction.
+
+- `live_container_inspector.py` reads the running app container (stats, top, inspect) and probes
+  `/health` through Traefik. `GET /deployments/{id}` and `/sandboxes/{id}/*` return this live data.
+- `/observability/server` and `/observability/components/{name}/processes` proxy platform
+  telemetry from docker-tester.
+- Tests: 90 pass, 10 fail. The failures predate this work (read routes without auth, celery
+  dispatch, gate and cancellation tests).
 
 ## docker-tester (`services/docker-tester`)
 
@@ -58,6 +78,12 @@ What is built across AgentCloud, as of the deployment-pipeline work (Milestones 
   GHCR on `main`), Docker integration tests, and an optional SSH deploy.
 
 ## Known limitations
+
+- **Security:** `GET /deployments*` (durable-store routes) and `/observability/*` do not require a
+  session or admin role. There is no server-side admin role. `JWT_SECRET_KEY` has an insecure
+  default and real secrets exist in local `.env` files. See `LEFTOVER_WORK.md`.
+- Deployment state exists in both an in-memory durable store and Postgres.
+- No alert delivery for warnings and no persistent metric history.
 
 - `restricted_egress` is not an allow-list. Sandboxes get full egress only while cloning and none
   afterwards. Builds and apps have normal outbound access.

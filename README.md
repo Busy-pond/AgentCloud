@@ -38,6 +38,8 @@ Explore the guides, architecture specifications, API references, and subsystem R
 - [Architecture Overview](docs/architecture/overview.md) — Multi-service architecture, isolation design, and data flow.
 - [System Architecture Diagram](docs/architecture/diagram.md) — End-to-end Mermaid diagram of the 4-phase execution lifecycle.
 - [Project Implementation Status](docs/IMPLEMENTATION_STATUS.md) — Comprehensive status of all components and roadmap features.
+- [Leftover Work & Roadmap](docs/LEFTOVER_WORK.md) — Pending work, security gaps, and priorities.
+- [Project Assessment](docs/PROJECT_ASSESSMENT.md) — Technical and non-technical completeness review (2026-11-11).
 - [Remediation Architecture & Plan](PHASE2_REMEDIATION_PLAN.md) — Remediation agent technical spec, tool definitions, and design.
 
 ### 🔌 API & Integration Reference
@@ -49,6 +51,7 @@ Explore the guides, architecture specifications, API references, and subsystem R
 
 - [Deployment Orchestration & Integration Guide](docs/features/orchestration.md) — Member 4 background workflow engine connecting analyzer, sandbox, agent remediation, Docker tester, pre-deployment gates, and SSE streaming.
 - [Backend Pipeline & Remediation](docs/features/backend_pipeline.md) — Multi-stage analysis and AI remediation pipeline guide with testing commands.
+- [Observability & Monitoring](docs/features/observability.md) — Per-project metrics, live health probes, platform telemetry, and the admin/project split.
 - [Sandbox Environment Guide](docs/features/sandbox.md) — Guide to building and executing isolated Docker sandboxes.
 - [Sandbox Dependency Provisioning Strategy](docs/sandbox_dependencies_strategy.md) — Architectural decision record on dynamic loading vs pre-baked containers.
 - [Automated Testing Guide](docs/features/testing.md) — Discovering and running the test suite via the centralized runner script.

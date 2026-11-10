@@ -4,6 +4,33 @@ This document provides an exhaustive, actionable inventory of all pending, incom
 
 ---
 
+## 0. Status update, 2026-11-11
+
+**Done since the last revision**
+- Live container inspection and HTTP health probing (`live_container_inspector.py`).
+- Project workspace opens on observability when deployed; pipeline and AST scan collapsed.
+- Live confirmation page and settings-to-confirmation routing.
+- Scanner-driven stack cards (no hardcoded frameworks).
+- Platform telemetry wired through the backend (`/observability/*`), documented in `features/observability.md`.
+- Web typecheck clean; 66 frontend tests pass.
+
+**New or re-prioritised items**
+
+| # | Item | Priority |
+| --- | --- | :---: |
+| 1 | Require bearer sessions on `/deployments/*` (read routes, `/stream`, `/status`, approve, cancel) and scope to owner. Fixes 3 failing auth tests | **P0** |
+| 2 | Add a server-side admin role; enforce it on `/observability/*` and `/admin`. Replace the client-side check in `/metrics` | **P0** |
+| 3 | Remove the default `JWT_SECRET_KEY`; require it and `SECRETS_ENCRYPTION_KEY` at start-up. Rotate secrets found in `.env` files and the `.pem` in the repo root; remove the docker-tester token fallback in `run.sh` | **P0** |
+| 4 | Fix the 10 failing backend tests and 2 docker-tester tests (Traefik feed); run full pytest and `tsc --noEmit` in CI | **P0** |
+| 5 | Unify the in-memory durable store and Postgres store | **P0** |
+| 6 | Alert delivery (email/Slack) from the warning engine; persistent metric history | P1 |
+| 7 | Replace sample data on `/admin` (users, sandboxes, LLM usage) | P1 |
+| 8 | Managed database / bring-your-own URL flow for DB-blocked repos | P1 |
+| 9 | GitHub webhook receiver for auto-deploy | P1 |
+| 10 | End-user documentation, status page, terms and privacy, plans and quotas | P2 |
+
+---
+
 ## 1. Executive Summary & Status Matrix
 
 | Subsystem / Layer | Current Status | Primary Gaps & Leftover Work | Priority |
