@@ -47,71 +47,16 @@ export default function RemediationAgentView({
     deployment_id: deploymentId,
     state: pipelineState,
     summary: {
-      files_added: 1,
-      files_modified: 1,
+      files_added: 0,
+      files_modified: 0,
       files_deleted: 0,
-      total_insertions: 28,
-      total_deletions: 2,
+      total_insertions: 0,
+      total_deletions: 0,
     },
-    changes: [
-      {
-        file_path: "Dockerfile",
-        change_type: "added",
-        insertions: 26,
-        deletions: 0,
-        diff: `@@ -0,0 +1,26 @@
-+FROM python:3.12-slim-bookworm as builder
-+WORKDIR /app
-+RUN apt-get update && apt-get install -y --no-install-recommends gcc libpq-dev && rm -rf /var/lib/apt/lists/*
-+COPY requirements.txt .
-+RUN pip install --no-cache-dir --user -r requirements.txt
-+
-+FROM python:3.12-slim-bookworm
-+WORKDIR /app
-+RUN useradd -m -u 1000 appuser && apt-get update && apt-get install -y --no-install-recommends libpq5 && rm -rf /var/lib/apt/lists/*
-+COPY --from=builder /root/.local /home/appuser/.local
-+COPY . .
-+RUN chown -R appuser:appuser /app
-+USER appuser
-+ENV PATH=/home/appuser/.local/bin:$PATH
-+ENV PYTHONUNBUFFERED=1
-+EXPOSE 8000
-+CMD ["uvicorn", "apps.backend.main:app", "--host", "0.0.0.0", "--port", "8000"]`,
-      },
-      {
-        file_path: "apps/backend/main.py",
-        change_type: "modified",
-        insertions: 2,
-        deletions: 2,
-        diff: `@@ -44,2 +44,2 @@
--if __name__ == "__main__":
--    uvicorn.run(app, host="127.0.0.1", port=8000)
-+if __name__ == "__main__":
-+    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", "8000")))`,
-      },
-    ],
+    changes: [],
   };
 
-  const toolCalls = remediationResult?.tool_calls || [
-    {
-      tool: "read_file",
-      arguments: { path: "apps/backend/main.py" },
-      output: "Scanned entrypoint; identified localhost loopback binding issue.",
-      timestamp: "10:14:02",
-    },
-    {
-      tool: "write_file",
-      arguments: { path: "Dockerfile" },
-      output: "Generated hardened multi-stage container build specification.",
-      timestamp: "10:14:06",
-    },
-    {
-      tool: "edit_file",
-      arguments: { path: "apps/backend/main.py" },
-      output: "Updated bind address to 0.0.0.0 to enable container ingress routing.",
-      timestamp: "10:14:09",
-    },
-  ];
+  const toolCalls = remediationResult?.tool_calls || [];
 
   const handleApprove = async () => {
     setIsApproving(true);
@@ -269,32 +214,40 @@ export default function RemediationAgentView({
           </div>
 
           <div className="mt-3 space-y-2.5">
-            {toolCalls.map((call, idx) => (
-              <div
-                key={idx}
-                className="rounded-md border border-zinc-800 bg-[#09090b] p-3"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-purple-300">
-                    <span className="h-1.5 w-1.5 rounded-full bg-purple-400" />
-                    <span>{call.tool}</span>
-                  </span>
-                  <span className="font-mono text-[10px] text-zinc-500">
-                    {call.timestamp || "10:14"}
-                  </span>
-                </div>
-                {call.arguments && (
-                  <div className="mt-1.5 rounded border border-zinc-800/80 bg-zinc-950 p-1.5 font-mono text-[11px] text-zinc-400">
-                    {JSON.stringify(call.arguments)}
-                  </div>
-                )}
-                {call.output && (
-                  <p className="mt-1.5 text-xs text-zinc-300 leading-relaxed">
-                    {call.output}
-                  </p>
-                )}
+            {toolCalls.length === 0 ? (
+              <div className="py-8 text-center text-xs text-zinc-500">
+                {pipelineState === "REMEDIATING"
+                  ? "Remediation agent is inspecting repository..."
+                  : "Standby — No automated tool invocations needed."}
               </div>
-            ))}
+            ) : (
+              toolCalls.map((call, idx) => (
+                <div
+                  key={idx}
+                  className="rounded-md border border-zinc-800 bg-[#09090b] p-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-purple-300">
+                      <span className="h-1.5 w-1.5 rounded-full bg-purple-400" />
+                      <span>{call.tool}</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-zinc-500">
+                      {call.timestamp || "10:14"}
+                    </span>
+                  </div>
+                  {call.arguments && (
+                    <div className="mt-1.5 rounded border border-zinc-800/80 bg-zinc-950 p-1.5 font-mono text-[11px] text-zinc-400">
+                      {JSON.stringify(call.arguments)}
+                    </div>
+                  )}
+                  {call.output && (
+                    <p className="mt-1.5 text-xs text-zinc-300 leading-relaxed">
+                      {call.output}
+                    </p>
+                  )}
+                </div>
+              ))
+            )}
           </div>
         </div>
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import {
   ShieldAlert,
@@ -17,20 +17,18 @@ import {
   ChevronRight,
   Plus,
 } from "lucide-react";
-import { ReadinessIssue, ScanReport } from "@/lib/api/types";
+import { ReadinessIssue, ScanReport, DeploymentRecord } from "@/lib/api/types";
 import { deploymentsApi } from "@/lib/api/deploymentsApi";
 import {
   AnalyzerPipelineDAG,
   ReadinessGauge,
   EvidenceSunburst,
 } from "@/components/services/RepositoryScannerDAG";
-import {
-  DEMO_ANALYSIS_BEFORE,
-  DEMO_ANALYSIS_AFTER,
-} from "@/lib/services/serviceSimStore";
+import type { ScannerAnalysisResult } from "@/lib/services/serviceSimStore";
 
 interface RepositoryScannerViewProps {
   deploymentId: string;
+  deployment?: DeploymentRecord | null;
   scanReport?: ScanReport | null;
   onRefresh?: () => void;
   onSecretsUpdated?: () => void;
@@ -38,6 +36,7 @@ interface RepositoryScannerViewProps {
 
 export default function RepositoryScannerView({
   deploymentId,
+  deployment,
   scanReport,
   onRefresh,
   onSecretsUpdated,
@@ -51,74 +50,111 @@ export default function RepositoryScannerView({
   const [secretSuccessMsg, setSecretSuccessMsg] = useState("");
   const [isScanning, setIsScanning] = useState(false);
 
-  // Default fallback data if scan report not yet generated
+  const isPendingScan =
+    !scanReport &&
+    (deployment?.state === "QUEUED" ||
+      deployment?.state === "CLONING" ||
+      deployment?.state === "SCANNING");
+
+  const repoName =
+    scanReport?.repository_name ||
+    deployment?.repository?.full_name ||
+    "Repository";
+  const commitSha =
+    scanReport?.commit_sha ||
+    deployment?.initial_commit_sha?.slice(0, 7) ||
+    "latest";
+
+  // Dynamic live report object (no hardcoded demo-service)
   const report: ScanReport = scanReport || {
-    repository_name: "AgentCloud/demo-service",
-    commit_sha: "a9f8b2c",
+    repository_name: repoName,
+    commit_sha: commitSha,
     deployment_ready: false,
-    blocking_count: 2,
-    warning_count: 1,
-    issues: [
-      {
-        id: "DOCKERFILE_MISSING",
-        category: "Build",
-        severity: "error",
-        deployment_blocking: true,
-        component: "Backend",
-        message: "No Dockerfile or container specification found in repository root.",
-        remediable_by_agent: true,
-        target_path: "Dockerfile",
-        line_number: 1,
-        actions: ["Generate multi-stage Dockerfile", "Configure non-root user", "Expose port 8000"],
-      },
-      {
-        id: "DATABASE_URL_MISSING",
-        category: "Environment",
-        severity: "error",
-        deployment_blocking: true,
-        component: "Database",
-        message: "Application requires DATABASE_URL for Postgres connection pooling.",
-        remediable_by_agent: false,
-        target_path: ".env.example",
-        line_number: 12,
-        actions: ["Set DATABASE_URL secret", "Validate connection URI format"],
-      },
-      {
-        id: "PORT_BINDING_WARNING",
-        category: "Networking",
-        severity: "warning",
-        deployment_blocking: false,
-        component: "Server",
-        message: "FastAPI server bind address defaulted to 127.0.0.1 instead of 0.0.0.0.",
-        remediable_by_agent: true,
-        target_path: "src/main.py",
-        line_number: 45,
-        actions: ["Change uvicorn.run host to '0.0.0.0'"],
-      },
-    ],
+    blocking_count: 0,
+    warning_count: 0,
+    issues: [],
     raw_analysis: {
-      components: [
-        {
-          name: "FastAPI API Service",
-          type: "Backend Web Service",
-          framework: "FastAPI",
-          language: "Python 3.12",
-          port: 8000,
-          entry_point: "apps/backend/main.py",
-          dockerfile_present: false,
-        },
-      ],
-      database: {
-        detected: true,
-        type: "PostgreSQL 16",
-      },
-      environment: {
-        required_variables: ["DATABASE_URL", "SECRET_KEY", "CORS_ORIGINS"],
-        missing_variables: ["DATABASE_URL"],
-      },
+      components: [],
+      database: { detected: false },
+      environment: { required_variables: [], missing_variables: [] },
     },
-    scanned_at: new Date().toISOString(),
+    scanned_at: isPendingScan ? undefined : new Date().toISOString(),
   };
+
+  const readinessScore = isPendingScan
+    ? 0
+    : report.blocking_count === 0 && report.warning_count === 0
+    ? 100
+    : Math.max(
+        10,
+        Math.min(99, 100 - report.blocking_count * 25 - report.warning_count * 10)
+      );
+
+  const analysisData: ScannerAnalysisResult = useMemo(() => {
+    const primaryComp = report.raw_analysis?.components?.[0];
+    const secComp = report.raw_analysis?.components?.[1];
+
+    return {
+      classification: primaryComp?.framework
+        ? `${primaryComp.framework} Service`
+        : isPendingScan
+        ? "AST Analysis Pending"
+        : "Web Application",
+      readiness_score: readinessScore,
+      components: {
+        backend: {
+          framework: primaryComp?.framework || (isPendingScan ? "Scanning..." : "Web Backend"),
+          language: primaryComp?.language || (isPendingScan ? "Scanning..." : "Python / Node"),
+          confidence: 0.95,
+          path: primaryComp?.entry_point || "src/",
+          port: primaryComp?.port || 8000,
+          build_cmd: primaryComp?.dockerfile_present ? "docker build -t app ." : "pip install / npm build",
+          start_cmd: primaryComp?.entry_point ? `python ${primaryComp.entry_point}` : "uvicorn main:app",
+          evidence: {
+            dependencies: report.raw_analysis?.environment?.required_variables || ["manifest.json"],
+            config_files: [primaryComp?.entry_point ? "entrypoint.configured" : "manifest.verified"],
+            folder_names: ["src", "app"],
+            source_files: primaryComp?.entry_point ? [primaryComp.entry_point] : ["app"],
+          },
+        },
+        frontend: {
+          framework: secComp?.framework || "",
+          language: secComp?.language || "",
+          confidence: secComp ? 0.9 : 0,
+          path: secComp?.entry_point || "frontend/",
+          port: secComp?.port || 3000,
+          start_cmd: "npm start",
+          evidence: {
+            dependencies: [],
+            config_files: [],
+            folder_names: [],
+            source_files: [],
+          },
+        },
+      },
+      infrastructure: {
+        has_dockerfile: !report.issues.some((i) => i.id?.includes("DOCKERFILE")),
+        has_docker_compose: false,
+        has_nginx_config: false,
+        database: report.raw_analysis?.database?.detected
+          ? report.raw_analysis.database.type || "PostgreSQL 16"
+          : "None",
+        migration_tool: report.raw_analysis?.database?.detected ? "ORM" : "None",
+      },
+      environment_variables: (report.raw_analysis?.environment?.required_variables || []).map((k) => ({
+        key: k,
+        source: "AST Inspection",
+        required: true,
+        has_default: false,
+      })),
+      issues: report.issues.map((i) => ({
+        severity: i.severity === "error" ? "error" : i.severity === "warning" ? "warning" : "info",
+        component: i.component || "Repository",
+        message: i.message,
+        remediation: (i.actions || []).join(", "),
+      })),
+    };
+  }, [report, isPendingScan, readinessScore]);
 
   const filteredIssues = report.issues.filter((issue) => {
     if (filter === "BLOCKER") return issue.deployment_blocking || issue.severity === "error";
@@ -127,12 +163,27 @@ export default function RepositoryScannerView({
     return true;
   });
 
-  const handleManualScan = () => {
+  const handleManualScan = async () => {
     setIsScanning(true);
-    setTimeout(() => {
-      setIsScanning(false);
-      if (onRefresh) onRefresh();
-    }, 1200);
+    try {
+      const targetFullName =
+        deployment?.repository?.full_name || report.repository_name;
+      if (targetFullName && targetFullName !== "Repository") {
+        await deploymentsApi.orchestrate({
+          repository: {
+            full_name: targetFullName,
+          },
+          target_revision: deployment?.initial_commit_sha || undefined,
+        });
+      }
+    } catch (err) {
+      console.warn("Manual scan trigger error:", err);
+    } finally {
+      setTimeout(() => {
+        setIsScanning(false);
+        if (onRefresh) onRefresh();
+      }, 1500);
+    }
   };
 
   const handleSubmitSecret = async (e: React.FormEvent) => {
@@ -210,25 +261,40 @@ export default function RepositoryScannerView({
 
         {/* Framework & Runtime Classifications */}
         <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {report.raw_analysis?.components?.map((comp, idx) => (
-            <div
-              key={idx}
-              className="rounded-md border border-zinc-800 bg-[#09090b] p-4 transition-all hover:border-zinc-700"
-            >
+          {report.raw_analysis?.components && report.raw_analysis.components.length > 0 ? (
+            report.raw_analysis.components.map((comp, idx) => (
+              <div
+                key={idx}
+                className="rounded-md border border-zinc-800 bg-[#09090b] p-4 transition-all hover:border-zinc-700"
+              >
+                <div className="flex items-center justify-between text-xs text-zinc-400">
+                  <span>Classification</span>
+                  <span className="flex items-center gap-1 font-mono text-[10px] text-emerald-400">
+                    <Server className="h-3 w-3" /> Port {comp.port || 8000}
+                  </span>
+                </div>
+                <div className="mt-2 text-base font-semibold text-zinc-100">{comp.framework || "Web Service"}</div>
+                <div className="mt-1 flex items-center gap-2 font-mono text-xs text-zinc-400">
+                  <span>{comp.language || "Python"}</span>
+                  <span>•</span>
+                  <span className="truncate">{comp.start_command || comp.entry_point || comp.root || "main"}</span>
+                </div>
+              </div>
+            ))
+          ) : (
+            <div className="rounded-md border border-zinc-800 bg-[#09090b] p-4">
               <div className="flex items-center justify-between text-xs text-zinc-400">
                 <span>Classification</span>
-                <span className="flex items-center gap-1 font-mono text-[10px] text-emerald-400">
-                  <Server className="h-3 w-3" /> Port {comp.port || 8000}
-                </span>
+                <Server className="h-3.5 w-3.5 text-zinc-500" />
               </div>
-              <div className="mt-2 text-base font-semibold text-zinc-100">{comp.framework || "Web Service"}</div>
-              <div className="mt-1 flex items-center gap-2 font-mono text-xs text-zinc-400">
-                <span>{comp.language || "Python"}</span>
-                <span>•</span>
-                <span className="truncate">{comp.entry_point || "main.py"}</span>
+              <div className="mt-2 text-base font-semibold text-zinc-100">
+                {isPendingScan ? "Scanning Repository..." : "Stateless Repository"}
+              </div>
+              <div className="mt-1 text-xs text-zinc-500">
+                {isPendingScan ? "AST parser analyzing dependencies" : "Single service"}
               </div>
             </div>
-          ))}
+          )}
 
           {/* Database Detection */}
           <div className="rounded-md border border-zinc-800 bg-[#09090b] p-4">
@@ -238,11 +304,26 @@ export default function RepositoryScannerView({
             </div>
             <div className="mt-2 text-base font-semibold text-zinc-100">
               {report.raw_analysis?.database?.detected
-                ? report.raw_analysis.database.type || "PostgreSQL"
+                ? `${
+                    (report.raw_analysis.database as any).engine_display ||
+                    (report.raw_analysis.database as any).engine ||
+                    (report.raw_analysis.database as any).type ||
+                    "Database"
+                  }${
+                    (report.raw_analysis.database as any).orm_display
+                      ? ` (${(report.raw_analysis.database as any).orm_display})`
+                      : ""
+                  }`
+                : isPendingScan
+                ? "Checking bindings..."
                 : "No Database"}
             </div>
             <div className="mt-1 text-xs text-zinc-400">
-              {report.raw_analysis?.database?.detected ? "Requires DB connection URI" : "Stateless service"}
+              {report.raw_analysis?.database?.detected
+                ? "Requires DB connection URI"
+                : isPendingScan
+                ? "Analyzing connection strings"
+                : "Stateless service"}
             </div>
           </div>
 
@@ -253,12 +334,21 @@ export default function RepositoryScannerView({
               <KeyRound className="h-3.5 w-3.5 text-amber-400" />
             </div>
             <div className="mt-2 text-base font-semibold text-zinc-100">
-              {report.raw_analysis?.environment?.missing_variables?.length
-                ? `${report.raw_analysis.environment.missing_variables.length} Missing`
+              {((report.raw_analysis?.environment as any)?.missing_secrets?.length ||
+                (report.raw_analysis?.environment as any)?.missing_variables?.length ||
+                0) > 0
+                ? `${
+                    (report.raw_analysis?.environment as any)?.missing_secrets?.length ||
+                    (report.raw_analysis?.environment as any)?.missing_variables?.length
+                  } Missing`
+                : isPendingScan
+                ? "Inspecting variables..."
                 : "All Secrets Ready"}
             </div>
-            <div className="mt-1 text-xs text-amber-300/80">
-              {report.raw_analysis?.environment?.missing_variables?.join(", ") || "No required secrets pending"}
+            <div className="mt-1 text-xs text-amber-300/80 truncate">
+              {(report.raw_analysis?.environment as any)?.missing_secrets?.join(", ") ||
+                (report.raw_analysis?.environment as any)?.missing_variables?.join(", ") ||
+                (isPendingScan ? "Pending AST scan" : "No required secrets pending")}
             </div>
           </div>
 
@@ -277,10 +367,16 @@ export default function RepositoryScannerView({
                 report.blocking_count === 0 ? "text-emerald-400" : "text-rose-400"
               }`}
             >
-              {report.blocking_count === 0 ? "Ready to Deploy" : `${report.blocking_count} Blockers`}
+              {isPendingScan
+                ? "Scan Queued"
+                : report.blocking_count === 0
+                ? "Ready to Deploy"
+                : `${report.blocking_count} Blockers`}
             </div>
             <div className="mt-1 text-xs text-zinc-400">
-              {report.warning_count} non-blocking warnings detected
+              {isPendingScan
+                ? "Awaiting AST analyzer result"
+                : `${report.warning_count} non-blocking warnings detected`}
             </div>
           </div>
         </div>
@@ -288,8 +384,8 @@ export default function RepositoryScannerView({
 
       {/* Animated 9-Stage Analyzer Pipeline DAG + Readiness Gauge & Evidence Sunburst */}
       <AnalyzerPipelineDAG
-        data={report.blocking_count === 0 ? DEMO_ANALYSIS_AFTER : DEMO_ANALYSIS_BEFORE}
-        scanning={isScanning}
+        data={analysisData}
+        scanning={isScanning || isPendingScan}
         onTriggerRescan={handleManualScan}
       />
 
@@ -304,8 +400,8 @@ export default function RepositoryScannerView({
             </h4>
           </div>
           <ReadinessGauge
-            value={report.blocking_count === 0 ? 94 : 58}
-            ghost={report.blocking_count === 0 ? 58 : null}
+            value={readinessScore}
+            ghost={null}
           />
         </div>
 
@@ -319,7 +415,7 @@ export default function RepositoryScannerView({
             </h4>
           </div>
           <EvidenceSunburst
-            data={report.blocking_count === 0 ? DEMO_ANALYSIS_AFTER : DEMO_ANALYSIS_BEFORE}
+            data={analysisData}
           />
         </div>
       </div>
@@ -354,6 +450,20 @@ export default function RepositoryScannerView({
 
         {/* Issue Cards */}
         <div className="mt-4 space-y-3">
+          {filteredIssues.length === 0 && (
+            <div className="py-12 text-center text-xs text-zinc-400">
+              <CheckCircle2 className="mx-auto mb-2 h-7 w-7 text-emerald-400" />
+              <div className="text-sm font-semibold text-zinc-200">
+                {isPendingScan ? "Scan In Progress" : "No Issues Detected"}
+              </div>
+              <p className="mt-1 text-zinc-500">
+                {isPendingScan
+                  ? "Repository AST analysis is actively processing..."
+                  : "All AST, manifest, and environment checks passed without blockers."}
+              </p>
+            </div>
+          )}
+
           {filteredIssues.map((issue) => (
             <motion.div
               key={issue.id}

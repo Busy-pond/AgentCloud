@@ -385,70 +385,101 @@ class AppDeployer:
         services: dict[str, Any] = {}
         middlewares: dict[str, Any] = {}
 
-        for app in self.list_apps():
-            if app["status"] != "running" or not app["slug"] or not app["port"]:
-                continue
+        running_apps = [a for a in self.list_apps() if a["status"] == "running" and a["slug"] and a["port"]]
+
+        for app in running_apps:
             slug = app["slug"]
             name = f"app-{slug}"
 
-            if routing_mode == "pathprefix":
-                strip_mw = f"{name}-strip"
-                rule = f"Host(`{self.settings.apps_domain}`) && PathPrefix(`/apps/{slug}`)"
-                router: dict[str, Any] = {
-                    "rule": rule,
-                    "service": name,
-                    "entryPoints": [self.settings.apps_entrypoint],
-                    "middlewares": [strip_mw],
+            strip_mw = f"{name}-strip"
+            path_rule = (
+                f"(Host(`{self.settings.apps_domain}`) || Host(`localhost`) || Host(`127.0.0.1`)) && "
+                f"(PathPrefix(`/apps/{slug}`) || PathPrefix(`/{slug}`))"
+            )
+            routers[f"{name}-path"] = {
+                "rule": path_rule,
+                "service": name,
+                "entryPoints": [self.settings.apps_entrypoint],
+                "middlewares": [strip_mw],
+                "priority": 100,
+            }
+            middlewares[strip_mw] = {
+                "stripPrefixRegex": {
+                    "regex": [
+                        f"^/apps/{slug}(-[a-z0-9]+)?",
+                        f"^/{slug}(-[a-z0-9]+)?",
+                    ]
                 }
-                middlewares[strip_mw] = {
-                    "stripPrefixRegex": {"regex": [f"^/apps/{slug}"]}
-                }
-            else:
-                router = {
-                    "rule": f"Host(`{slug}.{self.settings.apps_domain}`)",
-                    "service": name,
-                    "entryPoints": [self.settings.apps_entrypoint],
-                }
+            }
+
+            subdomain_rule = (
+                f"Host(`{slug}.{self.settings.apps_domain}`) || "
+                f"Host(`{slug}.apps.localhost`) || "
+                f"Host(`{slug}.localhost`) || "
+                f"HostRegexp(`^{slug}.*\\.{self.settings.apps_domain}$`) || "
+                f"HostRegexp(`^{slug}.*\\.apps\\.localhost$`) || "
+                f"HostRegexp(`^{slug}.*\\.localhost$`)"
+            )
+            routers[f"{name}-subdomain"] = {
+                "rule": subdomain_rule,
+                "service": name,
+                "entryPoints": [self.settings.apps_entrypoint],
+                "priority": 90,
+            }
 
             if self.settings.apps_cert_resolver:
-                router["tls"] = {"certResolver": self.settings.apps_cert_resolver}
+                routers[f"{name}-subdomain"]["tls"] = {"certResolver": self.settings.apps_cert_resolver}
 
-            routers[name] = router
             services[name] = {"loadBalancer": {"servers": [{"url": f"http://{name}:{app['port']}"}]}}
 
-        if routing_mode == "pathprefix":
-            # Check if a deployed frontend app is running
-            frontend_app = None
-            for app in self.list_apps():
-                if app["status"] == "running" and "frontend" in app.get("slug", ""):
-                    frontend_app = f"app-{app['slug']}"
-                    break
-
-            # Dedicated route for AgentCloud control plane
-            routers["agentcloud-control-plane"] = {
-                "rule": f"Host(`{self.settings.apps_domain}`) && PathPrefix(`/agentcloud`)",
-                "service": "platform-frontend",
+        # Also support alias / generic names like fastapi-service & ai-algo-backend pointing to backend
+        backend_app = next((f"app-{a['slug']}" for a in running_apps if "backend" in a["slug"]), None)
+        if backend_app:
+            routers["fastapi-service-subdomain"] = {
+                "rule": (
+                    "Host(`fastapi-service.apps.localhost`) || "
+                    "Host(`fastapi-service.localhost`) || "
+                    "Host(`fastapi-service.agentcloud.kiitroboticsociety.in`) || "
+                    "Host(`ai-algo-backend.apps.localhost`) || "
+                    "Host(`ai-algo-backend.localhost`) || "
+                    "HostRegexp(`^ai-algo-backend.*\\.apps\\.localhost$`) || "
+                    "HostRegexp(`^ai-algo-backend.*\\.localhost$`)"
+                ),
+                "service": backend_app,
                 "entryPoints": [self.settings.apps_entrypoint],
-                "priority": 50,
-                "middlewares": ["agentcloud-strip"],
-            }
-            middlewares["agentcloud-strip"] = {
-                "stripPrefixRegex": {"regex": ["^/agentcloud"]}
-            }
-            services["platform-frontend"] = {
-                "loadBalancer": {"servers": [{"url": "http://frontend:8501"}]}
+                "priority": 85,
             }
 
-            # Fallback router for the root domain:
-            # If a deployed frontend app exists, route root domain traffic (e.g. /editor, /dashboard, /_next) to it.
-            # Otherwise, route to the AgentCloud platform UI.
-            fallback_service = frontend_app if frontend_app else "platform-frontend"
-            routers["root-fallback"] = {
-                "rule": f"Host(`{self.settings.apps_domain}`)",
-                "service": fallback_service,
-                "entryPoints": [self.settings.apps_entrypoint],
-                "priority": 1,
-            }
+        # Dedicated route for AgentCloud control plane
+        routers["agentcloud-control-plane"] = {
+            "rule": f"(Host(`{self.settings.apps_domain}`) || Host(`localhost`)) && PathPrefix(`/agentcloud`)",
+            "service": "platform-frontend",
+            "entryPoints": [self.settings.apps_entrypoint],
+            "priority": 50,
+            "middlewares": ["agentcloud-strip"],
+        }
+        middlewares["agentcloud-strip"] = {
+            "stripPrefixRegex": {"regex": ["^/agentcloud"]}
+        }
+        services["platform-frontend"] = {
+            "loadBalancer": {"servers": [{"url": "http://frontend:8501"}]}
+        }
+
+        # Fallback router for the root domain and localhost:
+        frontend_app = next((f"app-{a['slug']}" for a in running_apps if "frontend" in a["slug"]), None)
+        fallback_service = frontend_app if frontend_app else (backend_app if backend_app else "platform-frontend")
+        routers["root-fallback"] = {
+            "rule": (
+                f"Host(`{self.settings.apps_domain}`) || "
+                f"Host(`localhost`) || "
+                f"Host(`127.0.0.1`) || "
+                f"HostRegexp(`^.+\\.apps\\.localhost$`) || "
+                f"HostRegexp(`^.+\\.localhost$`)"
+            ),
+            "service": fallback_service,
+            "entryPoints": [self.settings.apps_entrypoint],
+            "priority": 1,
+        }
 
         result: dict[str, Any] = {"http": {"routers": routers, "services": services}}
         if middlewares:

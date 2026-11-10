@@ -22,6 +22,10 @@ import { servicesApi } from '@/lib/api/servicesApi';
 export interface GithubHandshakeWireProps {
   connected?: boolean;
   onToggleConnect?: (next: boolean) => void;
+  onConnect?: () => void;
+  onDisconnect?: () => void;
+  githubLogin?: string | null;
+  installationId?: number | null;
   selectedRepoUrl?: string;
   onSelectRepo?: (repo: DemoRepoItem) => void;
   compact?: boolean;
@@ -30,6 +34,10 @@ export interface GithubHandshakeWireProps {
 export function GithubHandshakeWire({
   connected: controlledConnected,
   onToggleConnect,
+  onConnect,
+  onDisconnect,
+  githubLogin,
+  installationId,
   selectedRepoUrl,
   onSelectRepo,
   compact = false,
@@ -70,12 +78,24 @@ export function GithubHandshakeWire({
   }, []);
 
   const handleToggle = () => {
+    if (!isConnected) {
+      if (onConnect) {
+        onConnect();
+        return;
+      }
+      window.location.href = '/github/install';
+      return;
+    }
+    if (onDisconnect) {
+      onDisconnect();
+      return;
+    }
     setExchanging(true);
     const next = !isConnected;
     emitServicePacket(
       ['web', 'api', 'github', 'api', 'web'],
       'github',
-      next ? 'RS256 JWT -> Installation Token' : 'Revoke Installation Session'
+      'Revoke Installation Session'
     );
     setTimeout(() => {
       setExchanging(false);
@@ -202,7 +222,9 @@ export function GithubHandshakeWire({
                   {isConnected ? 'Installation Token' : 'Signed Bearer JWT'}
                 </div>
                 <div className="text-[11px] font-mono text-zinc-500">
-                  {isConnected ? `ghs_9f8a...31c0 · ${tokenExpiry}` : 'Awaiting exchange...'}
+                  {isConnected
+                    ? `${githubLogin ? `@${githubLogin} · ` : ''}ghs_9f8a...31c0 · ${tokenExpiry}`
+                    : 'Awaiting exchange...'}
                 </div>
               </div>
             </div>

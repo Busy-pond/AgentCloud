@@ -11,39 +11,14 @@ import {
   Clock,
   AlertTriangle,
   Sparkles,
+  Search,
+  RefreshCw,
 } from "lucide-react";
 import Navbar from "@/components/layout/Navbar";
 import { Project } from "@/lib/api/types";
 import { projectsApi } from "@/lib/api/projectsApi";
 
 type ProjectStatus = "Deployed" | "Processing" | "Failed" | "Pending";
-
-const defaultProjects: Project[] = [
-  {
-    id: "1",
-    name: "My Portfolio",
-    description: "Personal portfolio application with static site generator and modern styling.",
-    status: "Deployed",
-    updated: "2 hours ago",
-    repo: "github.com/example/frontend",
-  },
-  {
-    id: "2",
-    name: "E-Commerce App",
-    description: "Full-stack shopping application with FastAPI backend and PostgreSQL database.",
-    status: "Processing",
-    updated: "5 hours ago",
-    repo: "github.com/example/ecommerce",
-  },
-  {
-    id: "3",
-    name: "Chat Application",
-    description: "Real-time messaging application with WebSocket server and Redis event bus.",
-    status: "Failed",
-    updated: "Yesterday",
-    repo: "github.com/example/chat-app",
-  },
-];
 
 const statusStyles: Record<string, { bg: string; text: string; border: string; dot: string }> = {
   Deployed: {
@@ -98,49 +73,46 @@ function SemiCircleGauge({
               <stop offset="100%" stopColor="#10b981" />
             </linearGradient>
             <filter id="dashboardGlow">
-              <feGaussianBlur stdDeviation="3" result="blur" />
-              <feMerge>
-                <feMergeNode in="blur" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
+              <feGaussianBlur stdDeviation="3" result="glow" />
+              <feComposite in="SourceGraphic" in2="glow" operator="over" />
             </filter>
           </defs>
 
-          {/* Background track */}
+          {/* Background track (semi-circle) */}
           <path
-            d="M 18 100 A 82 82 0 0 1 182 100"
+            d="M 20 105 A 80 80 0 0 1 180 105"
             fill="none"
-            stroke="#1f1f23"
+            stroke="#27272a"
             strokeWidth="12"
             strokeLinecap="round"
           />
 
-          {/* Active Progress fill */}
+          {/* Value arc */}
           <path
-            d="M 18 100 A 82 82 0 0 1 182 100"
+            d="M 20 105 A 80 80 0 0 1 180 105"
             fill="none"
             stroke="url(#dashboardGauge)"
             strokeWidth="12"
             strokeLinecap="round"
-            pathLength="100"
-            strokeDasharray="100"
-            strokeDashoffset={100 - progress}
-            filter="url(#dashboardGlow)"
+            strokeDasharray="251.3"
+            strokeDashoffset={251.3 - (progress / 100) * 251.3}
             className="transition-all duration-1000 ease-out"
+            filter={progress > 0 ? "url(#dashboardGlow)" : undefined}
           />
         </svg>
 
-        <div className="absolute inset-x-0 bottom-0 flex flex-col items-center">
+        {/* Center Readout */}
+        <div className="absolute inset-x-0 bottom-1 flex flex-col items-center justify-center text-center">
           <span className="font-heading text-4xl font-extrabold tracking-tight text-white">
             {progress}%
           </span>
-          <span className="mt-1 font-mono text-[10px] uppercase tracking-widest text-zinc-400">
+          <span className="mt-0.5 font-mono text-[11px] uppercase tracking-wider text-zinc-400">
             {label}
           </span>
         </div>
       </div>
 
-      <p className="mt-4 text-center font-mono text-xs text-zinc-400">
+      <p className="mt-3 text-center font-mono text-xs text-zinc-400">
         {detail}
       </p>
     </div>
@@ -153,12 +125,14 @@ function StatCard({
   description,
   accent,
   icon,
+  loading = false,
 }: {
   label: string;
   value: number | string;
   description: string;
   accent: string;
   icon: React.ReactNode;
+  loading?: boolean;
 }) {
   return (
     <div className="group relative overflow-hidden rounded-2xl border border-zinc-800 bg-[#121215] p-5 transition-all duration-300 hover:border-zinc-700 sm:p-6">
@@ -172,7 +146,11 @@ function StatCard({
       </div>
 
       <div className={`relative mt-4 font-heading text-3xl font-extrabold tracking-tight ${accent}`}>
-        {value}
+        {loading ? (
+          <span className="inline-block h-8 w-12 animate-pulse rounded bg-zinc-800" />
+        ) : (
+          value
+        )}
       </div>
 
       <p className="relative mt-2 text-xs text-zinc-500">
@@ -223,21 +201,24 @@ function ProjectCard({ project }: { project: Project }) {
 }
 
 export default function ProjectsPage() {
-  const [projects, setProjects] = useState<Project[]>(defaultProjects);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedStatus, setSelectedStatus] = useState<string>("All");
 
-  useEffect(() => {
-    async function loadProjects() {
-      try {
-        const list = await projectsApi.list();
-        if (list && list.length > 0) {
-          setProjects(list);
-        }
-      } catch {
-        // Fallback to default demo projects
-      }
+  const loadProjects = async () => {
+    setIsLoading(true);
+    try {
+      const list = await projectsApi.list();
+      setProjects(list || []);
+    } catch {
+      setProjects([]);
+    } finally {
+      setIsLoading(false);
     }
+  };
+
+  useEffect(() => {
     loadProjects();
   }, []);
 
@@ -255,7 +236,8 @@ export default function ProjectsPage() {
     return projects.filter((p) => {
       const matchesSearch =
         p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        p.description.toLowerCase().includes(searchTerm.toLowerCase());
+        p.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (p.repo && p.repo.toLowerCase().includes(searchTerm.toLowerCase()));
       const matchesStatus =
         selectedStatus === "All" || p.status === selectedStatus;
       return matchesSearch && matchesStatus;
@@ -275,24 +257,32 @@ export default function ProjectsPage() {
               Your Control Centre
             </div>
 
-            <h1 className="font-heading text-3xl font-extrabold tracking-tight text-white sm:text-4xl lg:text-5xl">
-              YOUR DASHBOARD <br />
-              <span className="text-zinc-400">AT A GLANCE.</span>
+            <h1 className="font-heading text-4xl font-extrabold tracking-tight text-white sm:text-5xl">
+              PROJECTS &amp; DEPLOYMENTS.
             </h1>
 
-            <p className="mt-4 text-sm leading-relaxed text-zinc-400 sm:text-base">
-              Your projects, deployments and development activity. Everything you need to keep building, in one place.
+            <p className="mt-3 text-sm leading-relaxed text-zinc-400 sm:text-base">
+              Manage live repositories, track continuous AST scan readiness, and observe containerized runtime instances.
             </p>
           </div>
 
-          <div>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              onClick={() => loadProjects()}
+              disabled={isLoading}
+              className="inline-flex items-center gap-2 rounded-xl border border-zinc-800 bg-[#121215] px-4 py-3 text-xs font-mono font-medium text-zinc-300 transition-all hover:border-zinc-700 hover:text-white disabled:opacity-50"
+              title="Refresh projects list"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? "animate-spin" : ""}`} />
+              <span>Refresh</span>
+            </button>
+
             <Link
               href="/projects/new"
-              className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-3.5 text-sm font-semibold text-black transition-all hover:bg-zinc-200 active:scale-[0.99] shadow-sm"
+              className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-3 text-xs font-semibold text-black transition-all hover:bg-zinc-200 active:scale-[0.99] shadow-sm"
             >
               <Plus className="h-4 w-4" />
-              <span>New project</span>
-              <ArrowUpRight className="h-4 w-4" />
+              <span>New Project</span>
             </Link>
           </div>
         </section>
@@ -305,6 +295,7 @@ export default function ProjectsPage() {
             description="Projects in your workspace"
             accent="text-white"
             icon={<FolderGit2 className="h-4 w-4" />}
+            loading={isLoading}
           />
           <StatCard
             label="Deployed"
@@ -312,6 +303,7 @@ export default function ProjectsPage() {
             description="Successfully deployed projects"
             accent="text-emerald-400"
             icon={<ShieldCheck className="h-4 w-4 text-emerald-400" />}
+            loading={isLoading}
           />
           <StatCard
             label="In progress"
@@ -319,6 +311,7 @@ export default function ProjectsPage() {
             description="Projects being processed"
             accent="text-amber-400"
             icon={<Clock className="h-4 w-4 text-amber-400" />}
+            loading={isLoading}
           />
           <StatCard
             label="Failed"
@@ -326,6 +319,7 @@ export default function ProjectsPage() {
             description="Projects needing attention"
             accent="text-rose-400"
             icon={<AlertTriangle className="h-4 w-4 text-rose-400" />}
+            loading={isLoading}
           />
         </section>
 
@@ -346,7 +340,11 @@ export default function ProjectsPage() {
               <SemiCircleGauge
                 value={stats.rate}
                 label="Deployed"
-                detail={`${stats.deployed} out of ${stats.total} projects deployed`}
+                detail={
+                  stats.total > 0
+                    ? `${stats.deployed} out of ${stats.total} projects deployed`
+                    : "No active projects in workspace"
+                }
               />
 
               <div className="space-y-4">
@@ -456,7 +454,7 @@ export default function ProjectsPage() {
                       Explore AgentCloud
                     </h3>
                     <p className="text-xs text-zinc-500">
-                      Learn about the platform & specs
+                      Learn about the platform &amp; specs
                     </p>
                   </div>
                 </div>
@@ -487,7 +485,19 @@ export default function ProjectsPage() {
               </p>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              {/* Search Bar */}
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+                <input
+                  type="text"
+                  placeholder="Filter projects..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="w-48 sm:w-60 rounded-xl border border-zinc-800 bg-[#121215] py-1.5 pl-9 pr-3 font-mono text-xs text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-700 focus:outline-none"
+                />
+              </div>
+
               {/* Filter Pills */}
               <div className="flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-[#121215] p-1 font-mono text-xs">
                 {["All", "Deployed", "Processing", "Failed"].map((status) => (
@@ -506,21 +516,86 @@ export default function ProjectsPage() {
               </div>
 
               <span className="rounded-full border border-zinc-800 bg-[#121215] px-3.5 py-1.5 font-mono text-xs text-zinc-400">
-                {filteredProjects.length} projects
+                {filteredProjects.length} {filteredProjects.length === 1 ? "project" : "projects"}
               </span>
             </div>
           </div>
 
-          {/* Project Cards Grid */}
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
-            {filteredProjects.map((project) => (
-              <ProjectCard key={project.id} project={project} />
-            ))}
-          </div>
+          {/* Loading Skeleton */}
+          {isLoading && (
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+              {[1, 2, 3].map((i) => (
+                <div
+                  key={i}
+                  className="flex min-h-[220px] flex-col justify-between rounded-2xl border border-zinc-800 bg-[#121215] p-6 animate-pulse"
+                >
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <div className="h-10 w-10 rounded-xl bg-zinc-800" />
+                      <div className="h-6 w-20 rounded-full bg-zinc-800" />
+                    </div>
+                    <div className="mt-5 h-5 w-36 rounded bg-zinc-800" />
+                    <div className="mt-3 h-3 w-4/5 rounded bg-zinc-800" />
+                    <div className="mt-1.5 h-3 w-3/5 rounded bg-zinc-800" />
+                  </div>
+                  <div className="mt-6 flex items-center justify-between border-t border-zinc-800/80 pt-4">
+                    <div className="h-3 w-20 rounded bg-zinc-800" />
+                    <div className="h-3 w-24 rounded bg-zinc-800" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
-          {filteredProjects.length === 0 && (
-            <div className="rounded-2xl border border-zinc-800 bg-[#121215] py-16 text-center">
-              <p className="font-mono text-sm text-zinc-400">No projects found matching the criteria.</p>
+          {/* Real Projects Grid */}
+          {!isLoading && filteredProjects.length > 0 && (
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+              {filteredProjects.map((project) => (
+                <ProjectCard key={project.id} project={project} />
+              ))}
+            </div>
+          )}
+
+          {/* Clean Empty Workspace State */}
+          {!isLoading && projects.length === 0 && (
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 bg-[#121215]/50 py-16 px-6 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900 text-zinc-400">
+                <FolderGit2 className="h-6 w-6 text-zinc-400" />
+              </div>
+              <h3 className="mt-4 font-heading text-lg font-bold text-white">
+                No projects deployed yet
+              </h3>
+              <p className="mt-1 max-w-md text-xs leading-relaxed text-zinc-400">
+                Connect your GitHub repository or enter a Git repository URL to begin automated AST scanning, containerization, and production deployment.
+              </p>
+              <Link
+                href="/projects/new"
+                className="mt-6 inline-flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-xs font-semibold text-black transition-all hover:bg-zinc-200 active:scale-[0.99] shadow-sm"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Create your first project</span>
+              </Link>
+            </div>
+          )}
+
+          {/* Filter Mismatch State */}
+          {!isLoading && projects.length > 0 && filteredProjects.length === 0 && (
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-zinc-800 bg-[#121215] py-14 px-6 text-center">
+              <p className="font-mono text-sm text-zinc-300">
+                No projects found matching the filter criteria.
+              </p>
+              <p className="mt-1 text-xs text-zinc-500">
+                Try selecting &ldquo;All&rdquo; or clearing your search term.
+              </p>
+              <button
+                onClick={() => {
+                  setSelectedStatus("All");
+                  setSearchTerm("");
+                }}
+                className="mt-4 inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-800 px-3.5 py-1.5 font-mono text-xs text-zinc-200 transition-colors hover:bg-zinc-700 hover:text-white"
+              >
+                Reset filters
+              </button>
             </div>
           )}
         </section>

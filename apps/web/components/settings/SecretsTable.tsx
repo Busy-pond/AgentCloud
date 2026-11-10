@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   Key,
   Eye,
@@ -58,6 +58,12 @@ export default function SecretsTable({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedBanner, setSavedBanner] = useState(false);
+
+  useEffect(() => {
+    if (initialSecrets) {
+      setSecrets(initialSecrets);
+    }
+  }, [initialSecrets]);
 
   const toggleEnv = (env: "Production" | "Preview" | "Development") => {
     setSelectedEnvs((prev) =>

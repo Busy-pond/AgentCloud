@@ -27,6 +27,31 @@ router = APIRouter(prefix="/api/repositories", tags=["Repositories"])
 
 
 @router.get(
+    "",
+    summary="List all accessible repositories",
+)
+async def list_repositories(
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[dict]:
+    """Retrieve all repositories for projects."""
+    result = await db.execute(select(Repository))
+    repos = result.scalars().all()
+    return [
+        {
+            "id": repo.github_repo_id or 1,
+            "name": repo.name,
+            "full_name": repo.full_name or repo.name,
+            "clone_url": repo.clone_url,
+            "html_url": repo.html_url or repo.clone_url,
+            "private": repo.is_private,
+            "default_branch": repo.default_branch or "main",
+            "description": f"Repository {repo.full_name or repo.name}",
+        }
+        for repo in repos
+    ]
+
+
+@router.get(
     "/{repository_id}",
     response_model=RepositoryResponse,
     summary="Get repository details",

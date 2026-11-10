@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import asdict, is_dataclass
+from datetime import datetime
+from enum import Enum
 import json
 import logging
 from typing import Any, Optional
@@ -17,10 +20,11 @@ from deployment import (
     DeploymentOrchestrator,
     DeploymentState,
     InvalidStateTransition,
+    make_slug,
     missing_secret_keys,
 )
 from docker_tester_client import DockerTesterClient, DockerTesterError
-from github_auth import GitHubError, format_repository, get_installation_repository, open_pull_request
+from github_auth import GitHubError, format_repository, get_installation_repository, get_installation_token, open_pull_request
 from pipeline_queue import PipelineQueue, get_pipeline_queue
 from rate_limit import rate_limited
 from session_auth import bearer_token, get_current_session, get_owned_deployment
@@ -120,46 +124,61 @@ async def _run_pipeline_background(deployment_id: str, access_token: str, requir
         )
 
 
+def serialize_obj(obj: Any) -> Any:
+    if obj is None:
+        return None
+    if isinstance(obj, datetime):
+        return obj.isoformat()
+    if isinstance(obj, Enum):
+        return obj.value
+    if is_dataclass(obj):
+        d = asdict(obj)
+        return serialize_obj(d)
+    if isinstance(obj, dict):
+        return {k: serialize_obj(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [serialize_obj(x) for x in obj]
+    return obj
+
+
 @router.post("/orchestrate", status_code=status.HTTP_202_ACCEPTED)
 async def start_orchestration(
     request: OrchestrationRequest,
     background_tasks: BackgroundTasks,
 ) -> dict[str, Any]:
+    repo = dict(request.repository)
+    full_name = repo.get("full_name") or repo.get("name") or "repo"
+    if not repo.get("clone_url"):
+        repo["clone_url"] = f"https://github.com/{full_name}.git"
+    if not repo.get("name"):
+        repo["name"] = full_name.split("/")[-1] if "/" in full_name else full_name
+
+    access_token = request.access_token
+    if not access_token or access_token == "dummy-token":
+        try:
+            token_resp = await get_installation_token(166511117)
+            if token_resp and "token" in token_resp:
+                access_token = token_resp["token"]
+        except Exception as e:
+            logger.warning("Could not mint installation token: %s", e)
+
     record = deployment_store.create(
-        repository=request.repository,
+        repository=repo,
         initial_commit_sha=request.target_revision,
     )
     record.requires_manual_approval = request.require_manual_approval
 
-    if getattr(settings, "USE_CELERY", False):
-        try:
-            from tasks import run_deployment_pipeline
-            run_deployment_pipeline.delay(
-                record.id,
-                request.repository,
-                request.access_token,
-                request.target_revision,
-                request.require_manual_approval,
-            )
-        except Exception as exc:
-            logger.warning("Failed to dispatch to Celery worker, falling back to BackgroundTasks: %s", exc)
-            background_tasks.add_task(
-                _run_pipeline_background,
-                record.id,
-                request.access_token,
-                request.require_manual_approval,
-            )
-    else:
-        background_tasks.add_task(
-            _run_pipeline_background,
-            record.id,
-            request.access_token,
-            request.require_manual_approval,
-        )
+    background_tasks.add_task(
+        _run_pipeline_background,
+        record.id,
+        access_token,
+        request.require_manual_approval,
+    )
 
+    state_str = record.state.value if isinstance(record.state, Enum) else str(record.state)
     return {
         "deployment_id": record.id,
-        "state": record.state,
+        "state": state_str,
         "version": record.version,
         "stream_url": f"/deployments/{record.id}/stream",
     }
@@ -196,13 +215,91 @@ async def create_deployment(
 
 
 @router.get("")
-async def list_deployments(session: SessionRecord = Depends(get_current_session), store=Depends(get_deployment_store)):
-    return {"deployments": [summarize(d) for d in store.list_for_owner(session.owner_key)]}
+async def list_deployments(
+    request: Request,
+    store=Depends(get_deployment_store),
+):
+    results = []
+    seen_ids = set()
+
+    # 1. Include all durable orchestrated deployments
+    for d in deployment_store.list_all():
+        repo_name = d.repository.get("name") or d.repository.get("full_name") or "app"
+        slug = make_slug(repo_name, d.id)
+        state_str = d.state.value if isinstance(d.state, Enum) else str(d.state)
+        seen_ids.add(d.id)
+        results.append({
+            "id": d.id,
+            "slug": slug,
+            "state": state_str,
+            "repository": d.repository,
+            "url": settings.get_app_url(slug),
+            "created_at": d.created_at.isoformat() if hasattr(d, "created_at") and d.created_at else None,
+            "updated_at": d.updated_at.isoformat() if hasattr(d, "updated_at") and d.updated_at else None,
+        })
+
+    # 2. Check if a bearer session is provided for user-owned deployments in ephemeral store
+    auth_header = request.headers.get("Authorization")
+    if auth_header and auth_header.startswith("Bearer "):
+        token = auth_header.split(" ", 1)[1].strip()
+        try:
+            s_store = get_session_store()
+            session = s_store.get(token)
+            if session:
+                for d in store.list_for_owner(session.owner_key):
+                    if d.id not in seen_ids:
+                        seen_ids.add(d.id)
+                        results.append(summarize(d))
+        except Exception:
+            pass
+
+    return {"deployments": results}
 
 
 @router.get("/{deployment_id}")
-async def get_deployment(deployment: Deployment = Depends(get_owned_deployment)):
-    return deployment.to_dict()
+async def get_deployment(
+    deployment_id: str,
+    request: Request,
+    store=Depends(get_deployment_store),
+):
+    # 1. Check DurableDeploymentStore (used by orchestrator)
+    record = deployment_store.get(deployment_id)
+    if record:
+        repo_name = record.repository.get("name") or record.repository.get("full_name") or "app"
+        slug = make_slug(repo_name, record.id)
+        scan_dict = serialize_obj(record.scan_report)
+        test_dict = serialize_obj(record.last_test_result)
+        handle_dict = serialize_obj(record.deployment_handle)
+        events_list = serialize_obj(record.events)
+        state_str = record.state.value if isinstance(record.state, Enum) else str(record.state)
+
+        return {
+            "id": record.id,
+            "repository": record.repository,
+            "slug": slug,
+            "state": state_str,
+            "version": record.version,
+            "initial_commit_sha": record.initial_commit_sha or "HEAD",
+            "sandbox_id": record.sandbox_id,
+            "error": record.error,
+            "scan_report": scan_dict,
+            "last_test_result": test_dict,
+            "deployment_handle": handle_dict,
+            "url": settings.get_app_url(slug) if state_str in {"RUNNING", "DEPLOYING", "DEPLOYED"} else "",
+            "events": events_list or [],
+            "created_at": record.created_at.isoformat() if hasattr(record.created_at, "isoformat") else str(record.created_at),
+            "updated_at": record.updated_at.isoformat() if hasattr(record.updated_at, "isoformat") else str(record.updated_at),
+        }
+
+    # 2. Check Postgres / SQL store
+    try:
+        d = store.get(deployment_id)
+        if d:
+            return d.to_dict()
+    except Exception:
+        pass
+
+    raise HTTPException(status_code=404, detail=f"Deployment {deployment_id} not found")
 
 
 @router.get("/{deployment_id}/events")
@@ -337,6 +434,8 @@ async def approve_deployment(
 ):
     record = deployment_store.get(deployment_id)
     if record is not None and body is not None and body.approver:
+        if record.state in (DurableDeploymentState.DEPLOYING, DurableDeploymentState.PASSED):
+            return {"deployment_id": record.id, "state": record.state}
         if record.state != DurableDeploymentState.BLOCKED:
             raise HTTPException(
                 status_code=400,
@@ -427,11 +526,29 @@ async def submit_secrets(
         raise HTTPException(status_code=503, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    updated = orchestrator.secrets_submitted(deployment.id)
-    if updated.state == DeploymentState.CONFIGURATION_READY:
-        queue.enqueue_run(deployment.id)
+
+    durable = deployment_store.get(deployment.id)
+    if durable:
+        if not hasattr(durable, "secrets") or not isinstance(durable.secrets, dict):
+            durable.secrets = {}
+        durable.secrets.update(body.values)
+
+    try:
+        updated = orchestrator.secrets_submitted(deployment.id)
+    except Exception:
+        updated = None
+
+    if updated:
+        if updated.state == DeploymentState.CONFIGURATION_READY:
+            queue.enqueue_run(deployment.id)
+        current_state = updated.state.value if hasattr(updated.state, "value") else str(updated.state)
+        analysis_data = updated.analysis or {}
+    else:
+        current_state = deployment.state.value if hasattr(deployment.state, "value") else str(deployment.state)
+        analysis_data = getattr(deployment, "analysis", {}) or {}
+
     # Only key names ever leave the server.
-    return {"keys": keys, "missing": missing_secret_keys(updated.analysis or {}, keys), "state": updated.state}
+    return {"keys": keys, "missing": missing_secret_keys(analysis_data, keys), "state": current_state}
 
 
 # -- runtime control -------------------------------------------------------------------

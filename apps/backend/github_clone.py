@@ -2,11 +2,17 @@ import subprocess
 from pathlib import Path
 
 
-def clone_private_repo(repo_url: str, destination: Path, access_token: str):
-    if repo_url.startswith("https://"):
-        auth_url = repo_url.replace("https://", f"https://x-access-token:{access_token}@")
+def clone_private_repo(repo_url: str, destination: Path, access_token: str | dict):
+    if isinstance(access_token, dict):
+        token_str = access_token.get("token", "")
     else:
-        auth_url = repo_url
+        token_str = str(access_token or "").strip()
+
+    clean_url = repo_url.strip().rstrip("/")
+    if token_str and clean_url.startswith("https://"):
+        auth_url = clean_url.replace("https://", f"https://x-access-token:{token_str}@")
+    else:
+        auth_url = clean_url
 
     command = [
         "git",

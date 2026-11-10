@@ -1,13 +1,14 @@
 import asyncio
 import hmac
 import logging
+import os
 import secrets
 import sys
 import uuid
 from pathlib import Path
 from urllib.parse import urlencode
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
@@ -131,7 +132,9 @@ def readyz():
 # ---------------------------------------------------------------------------
 
 def _frontend_redirect(**params: str) -> RedirectResponse:
-    response = RedirectResponse(url=f"{settings.FRONTEND_URL}?{urlencode(params)}", status_code=302)
+    frontend_url = os.getenv("FRONTEND_URL") or settings.FRONTEND_URL or "http://localhost:3000/projects/new"
+    separator = "&" if "?" in frontend_url else "?"
+    response = RedirectResponse(url=f"{frontend_url}{separator}{urlencode(params)}", status_code=302)
     response.delete_cookie(STATE_COOKIE)
     return response
 

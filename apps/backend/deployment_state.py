@@ -7,6 +7,8 @@ and immutable workspace artifact tracking for Member 4 orchestration.
 from __future__ import annotations
 
 import hashlib
+import os
+import pickle
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import StrEnum
@@ -46,13 +48,13 @@ ALLOWED_TRANSITIONS: dict[DeploymentState, set[DeploymentState]] = {
     DeploymentState.REMEDIATING: {DeploymentState.RE_TESTING, DeploymentState.FAILED, DeploymentState.CANCELLING, DeploymentState.ERROR},
     DeploymentState.RE_TESTING: {DeploymentState.PASSED, DeploymentState.REMEDIATION_REQUIRED, DeploymentState.FAILED, DeploymentState.CANCELLING, DeploymentState.ERROR},
     DeploymentState.PASSED: {DeploymentState.DEPLOYING, DeploymentState.BLOCKED, DeploymentState.CANCELLING, DeploymentState.ERROR},
-    DeploymentState.BLOCKED: {DeploymentState.DEPLOYING, DeploymentState.FAILED, DeploymentState.CANCELLING, DeploymentState.ERROR},  # Can unblock if approved
+    DeploymentState.BLOCKED: {DeploymentState.QUEUED, DeploymentState.SCANNING, DeploymentState.DEPLOYING, DeploymentState.FAILED, DeploymentState.CANCELLING, DeploymentState.ERROR},  # Can unblock or re-scan
     DeploymentState.DEPLOYING: {DeploymentState.RUNNING, DeploymentState.FAILED, DeploymentState.CANCELLING, DeploymentState.ERROR},
     DeploymentState.CANCELLING: {DeploymentState.CANCELLED, DeploymentState.ERROR},
-    DeploymentState.RUNNING: {DeploymentState.ERROR},
-    DeploymentState.FAILED: set(),
-    DeploymentState.CANCELLED: set(),
-    DeploymentState.ERROR: set(),
+    DeploymentState.RUNNING: {DeploymentState.QUEUED, DeploymentState.SCANNING, DeploymentState.ERROR},
+    DeploymentState.FAILED: {DeploymentState.QUEUED, DeploymentState.SCANNING},
+    DeploymentState.CANCELLED: {DeploymentState.QUEUED, DeploymentState.SCANNING},
+    DeploymentState.ERROR: {DeploymentState.QUEUED, DeploymentState.SCANNING},
 }
 
 
@@ -113,9 +115,32 @@ class DurableDeploymentStore:
     Implements OCC version checking to eliminate double-delivery worker race conditions.
     """
 
-    def __init__(self) -> None:
+    PERSISTENCE_PATH = "/tmp/agentcloud_durable_deployments.pkl"
+
+    def __init__(self, persistence_path: Optional[str] = None) -> None:
+        self._path = persistence_path or self.PERSISTENCE_PATH
         self._deployments: dict[str, DeploymentRecord] = {}
         self._lock = RLock()
+        self._load()
+
+    def _load(self) -> None:
+        try:
+            if os.path.exists(self._path):
+                with open(self._path, "rb") as f:
+                    data = pickle.load(f)
+                    if isinstance(data, dict):
+                        self._deployments = data
+        except Exception:
+            pass
+
+    def _save(self) -> None:
+        try:
+            tmp_path = f"{self._path}.tmp"
+            with open(tmp_path, "wb") as f:
+                pickle.dump(self._deployments, f)
+            os.replace(tmp_path, self._path)
+        except Exception:
+            pass
 
     def create(self, repository: dict[str, Any], initial_commit_sha: Optional[str] = None) -> DeploymentRecord:
         with self._lock:
@@ -133,11 +158,18 @@ class DurableDeploymentStore:
                 "timestamp": record.created_at.isoformat(),
             })
             self._deployments[deployment_id] = record
+            self._save()
             return record
 
     def get(self, deployment_id: str) -> Optional[DeploymentRecord]:
         with self._lock:
+            self._load()
             return self._deployments.get(deployment_id)
+
+    def list_all(self) -> list[DeploymentRecord]:
+        with self._lock:
+            self._load()
+            return list(self._deployments.values())
 
     def transition(
         self,
@@ -180,4 +212,5 @@ class DurableDeploymentStore:
                 "error": error,
                 "timestamp": record.updated_at.isoformat(),
             })
+            self._save()
             return record

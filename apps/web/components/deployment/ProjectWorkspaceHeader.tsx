@@ -42,20 +42,49 @@ export default function ProjectWorkspaceHeader({
   const currentState: DeploymentState =
     overrideState || deployment?.state || project?.state || "RUNNING";
 
-  const appUrl =
-    deployment?.url ||
-    project?.url ||
-    `http://fastapi-service.apps.localhost:8080`;
+  const projectName =
+    project?.name ||
+    deployment?.repository?.name ||
+    deployment?.repository?.full_name?.split("/")[1] ||
+    deployment?.slug ||
+    projectId;
+
+  const appSlug =
+    deployment?.slug ||
+    project?.name?.toLowerCase().replace(/[^a-z0-9-]/g, "-") ||
+    deployment?.repository?.name?.toLowerCase().replace(/_/g, "-") ||
+    "ai-algo-backend";
+
+  const appsDomain =
+    process.env.NEXT_PUBLIC_APPS_DOMAIN ||
+    (typeof window !== "undefined" &&
+    window.location.hostname !== "localhost" &&
+    window.location.hostname !== "127.0.0.1"
+      ? window.location.hostname
+      : "agentcloud.kiitroboticsociety.in");
+
+  const fallbackUrl =
+    appsDomain === "localhost"
+      ? `http://${appSlug}.apps.localhost:8080`
+      : `https://${appsDomain}/apps/${appSlug}`;
+
+  const appUrl = deployment?.url || project?.url || fallbackUrl;
 
   const commitSha =
     deployment?.initial_commit_sha ||
     deployment?.scan_report?.commit_sha ||
-    "e4b819f";
+    "main";
 
-  const repoSlug =
-    project?.repo ||
+  const rawRepo =
     deployment?.repository?.full_name ||
-    "agentcloud/fastapi-service";
+    project?.repo ||
+    (deployment?.slug ? `agentcloud/${deployment.slug}` : "");
+
+  const repoSlug = rawRepo
+    ? rawRepo.startsWith("github.com/")
+      ? rawRepo
+      : `github.com/${rawRepo}`
+    : "github.com/agentcloud/fastapi-service";
 
   const tabs = [
     {
@@ -94,12 +123,12 @@ export default function ProjectWorkspaceHeader({
               Projects
             </Link>
             <ChevronRight className="h-3.5 w-3.5 text-zinc-600" />
-            <span className="text-zinc-200">{project?.name || projectId}</span>
+            <span className="text-zinc-200">{projectName}</span>
           </div>
 
           <div className="mt-2 flex flex-wrap items-center gap-2.5">
             <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
-              {project?.name || projectId}
+              {projectName}
             </h1>
             <StatusBadge state={currentState} />
           </div>

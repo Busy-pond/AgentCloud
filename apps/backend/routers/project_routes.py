@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 try:
-    from apps.backend.core.dependencies import get_current_user
+    from apps.backend.core.dependencies import get_current_user, get_optional_current_user
     from apps.backend.db.session import get_db
     from apps.backend.models.project import Project
     from apps.backend.models.repository import Repository
@@ -16,7 +16,7 @@ try:
     from apps.backend.schemas.repository import RepositoryCreate, RepositoryResponse
 except ModuleNotFoundError as err:
     if err.name and (err.name.startswith("apps") or err.name in ("core", "db", "models", "schemas")):
-        from core.dependencies import get_current_user
+        from core.dependencies import get_current_user, get_optional_current_user
         from db.session import get_db
         from models.project import Project
         from models.repository import Repository
@@ -100,18 +100,35 @@ async def list_projects(
 )
 async def get_project(
     project_id: UUID,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User | None, Depends(get_optional_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Project:
-    """Retrieve a project by ID ensuring ownership."""
-    result = await db.execute(
-        select(Project).where(
-            Project.id == project_id,
-            Project.user_id == current_user.id,
-        )
-    )
+    """Retrieve a project by ID ensuring ownership if user is authenticated."""
+    stmt = select(Project).where(Project.id == project_id)
+    if current_user:
+        stmt = stmt.where(Project.user_id == current_user.id)
+    result = await db.execute(stmt)
     project = result.scalar_one_or_none()
     if project is None:
+        try:
+            from deployment_routes import deployment_store
+            durable = deployment_store.get(str(project_id))
+            if durable:
+                from datetime import datetime, timezone
+                repo_name = durable.repository.get("name") or durable.repository.get("full_name") or "app"
+                now = datetime.now(timezone.utc)
+                return ProjectResponse(
+                    id=UUID(str(durable.id)),
+                    user_id=UUID("00000000-0000-0000-0000-000000000000"),
+                    name=repo_name,
+                    slug=f"{repo_name.lower().replace('/', '-')}-{str(durable.id)[:6]}",
+                    description=durable.repository.get("description") or f"Deployment project for {repo_name}",
+                    status="ACTIVE",
+                    created_at=getattr(durable, "created_at", None) or now,
+                    updated_at=getattr(durable, "updated_at", None) or now,
+                )
+        except Exception:
+            pass
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Project not found",

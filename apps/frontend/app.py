@@ -101,6 +101,7 @@ def main():
     health_info = client.health()
     backend_online = health_info.get("online", False)
     st.session_state.backend_online = backend_online
+    sandbox_active = bool(st.session_state.get("sandbox_active", False))
 
     # Handle the redirect back from GitHub: a single-use login code is exchanged for a
     # bearer session token, which lives only in server-side session state.

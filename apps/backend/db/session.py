@@ -19,6 +19,8 @@ def _create_engine_and_sessionmaker():
         url,
         echo=False,
         future=True,
+        pool_pre_ping=True,
+        pool_recycle=300,
     )
     session_factory = async_sessionmaker(
         bind=eng,

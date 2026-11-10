@@ -28,9 +28,9 @@ fuser -k 8000/tcp 2>/dev/null || true
 fuser -k 3000/tcp 2>/dev/null || true
 TRAEFIK_PROVIDER_TOKEN=devtoken docker compose up -d postgres redis
 
-# Resolve container IPs dynamically or fallback to 172.24.0.3 / 172.24.0.2
-POSTGRES_IP=$(docker inspect agentcloud-postgres-1 --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null || echo "")
-REDIS_IP=$(docker inspect agentcloud-redis-1 --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null || echo "")
+# Resolve container IPs dynamically (extract only the first IP when attached to multiple networks)
+POSTGRES_IP=$(docker inspect agentcloud-postgres-1 --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' 2>/dev/null | awk '{print $1}')
+REDIS_IP=$(docker inspect agentcloud-redis-1 --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' 2>/dev/null | awk '{print $1}')
 
 POSTGRES_HOST=${POSTGRES_IP:-"172.24.0.3"}
 REDIS_HOST=${REDIS_IP:-"172.24.0.2"}
@@ -41,6 +41,8 @@ export POSTGRES_USER=agentcloud
 export POSTGRES_PASSWORD=AgentCloud123
 export POSTGRES_DB=agentcloud
 export REDIS_URL="redis://${REDIS_HOST}:6379/0"
+export FRONTEND_URL="http://localhost:3000/projects/new"
+export GITHUB_PRIVATE_KEY_PATH="agentcloud-dev-a34656.2026-09-21.private-key.pem"
 
 echo "Database host: ${POSTGRES_HOST}:${POSTGRES_PORT}"
 echo "Redis URL:     ${REDIS_URL}"
@@ -61,7 +63,7 @@ echo "[2/4] Running Alembic database migrations..."
 
 # 3. Start Backend Server
 echo "[3/4] Starting FastAPI backend on http://0.0.0.0:8000..."
-PYTHONPATH=apps/backend "$PROJECT_ROOT/.venv/bin/uvicorn" main:app --host 0.0.0.0 --port 8000 --reload &
+PYTHONPATH=apps/backend:services/repo-scanner "$PROJECT_ROOT/.venv/bin/uvicorn" main:app --host 0.0.0.0 --port 8000 --reload &
 BACKEND_PID=$!
 
 # 4. Start Frontend Dev Server

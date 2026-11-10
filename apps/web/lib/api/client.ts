@@ -1,5 +1,6 @@
 const BASE_URL =
-  process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8001";
+  process.env.NEXT_PUBLIC_BACKEND_URL ||
+  (typeof window !== "undefined" ? "" : "http://localhost:8000");
 
 export class ApiError extends Error {
   status: number;
@@ -26,7 +27,10 @@ export async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const url = `${BASE_URL.replace(/\/$/, "")}/${endpoint.replace(/^\//, "")}`;
+  const cleanEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
+  const url = BASE_URL
+    ? `${BASE_URL.replace(/\/$/, "")}${cleanEndpoint}`
+    : cleanEndpoint;
 
   const headers: Record<string, string> = {
     "Content-Type": "application/json",

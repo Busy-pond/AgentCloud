@@ -49,41 +49,114 @@ export default function FinalDeploymentView({
   const [streamActive, setStreamActive] = useState(true);
   const terminalRef = useRef<HTMLDivElement>(null);
 
-  const appUrl =
-    deployment?.url ||
-    (deployment?.slug
-      ? `http://${deployment.slug}.apps.localhost:8080`
-      : `http://fastapi-service.apps.localhost:8080`);
+  const appSlug =
+    deployment?.slug ||
+    deployment?.repository?.name?.toLowerCase().replace(/_/g, "-") ||
+    "ai-algo-backend";
+
+  const appsDomain =
+    process.env.NEXT_PUBLIC_APPS_DOMAIN ||
+    (typeof window !== "undefined" &&
+    window.location.hostname !== "localhost" &&
+    window.location.hostname !== "127.0.0.1"
+      ? window.location.hostname
+      : "agentcloud.kiitroboticsociety.in");
+
+  const fallbackUrl =
+    appsDomain === "localhost"
+      ? `http://${appSlug}.apps.localhost:8080`
+      : `https://${appsDomain}/apps/${appSlug}`;
+
+  const appUrl = deployment?.url || fallbackUrl;
 
   const containerId =
-    deployment?.deployment_handle?.container_id || "agentcloud-app-88f21";
+    deployment?.deployment_handle?.container_id ||
+    (deployment?.state === "RUNNING"
+      ? `agentcloud-${deployment?.slug || deploymentId.slice(0, 8)}`
+      : "Pending allocation");
 
-  const [runtimeLogs, setRuntimeLogs] = useState<Array<{ id: number; level: "INFO" | "WARN" | "ERROR"; text: string; time: string }>>([
-    { id: 1, level: "INFO", text: "Application container spawned under Traefik ingress route", time: "10:15:20" },
-    { id: 2, level: "INFO", text: "Traefik router registered rule: Host(`fastapi-service.apps.localhost:8080`)", time: "10:15:21" },
-    { id: 3, level: "INFO", text: "Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)", time: "10:15:22" },
-    { id: 4, level: "INFO", text: "Database connection pool allocated (min=5, max=20)", time: "10:15:22" },
-    { id: 5, level: "INFO", text: "GET /health 200 OK in 1.42ms", time: "10:15:35" },
-    { id: 6, level: "INFO", text: "GET /api/v1/metrics 200 OK in 2.11ms", time: "10:16:01" },
+  const getStageIndex = (state?: DeploymentState): number => {
+    switch (state) {
+      case "QUEUED":
+      case "CLONING":
+        return 0;
+      case "SCANNING":
+      case "SCAN_COMPLETED":
+        return 1;
+      case "REMEDIATION_REQUIRED":
+      case "REMEDIATING":
+      case "AWAITING_APPROVAL":
+      case "AWAITING_SECRETS":
+        return 2;
+      case "SANDBOX_PROVISIONING":
+      case "TESTING":
+      case "RE_TESTING":
+        return 3;
+      case "PASSED":
+        return 4;
+      case "BUILDING":
+      case "DEPLOYING":
+        return 5;
+      case "RUNNING":
+        return 6;
+      default:
+        return 0;
+    }
+  };
+
+  const activeStageIdx = getStageIndex(deployment?.state);
+
+  const host = appUrl.replace(/^https?:\/\//, "");
+  const [runtimeLogs, setRuntimeLogs] = useState<
+    Array<{ id: number; level: "INFO" | "WARN" | "ERROR"; text: string; time: string }>
+  >([
+    {
+      id: 1,
+      level: "INFO",
+      text: "Application container spawned under Traefik ingress route",
+      time: new Date().toLocaleTimeString(),
+    },
+    {
+      id: 2,
+      level: "INFO",
+      text: `Traefik router registered rule: Host(\`${host}\`)`,
+      time: new Date().toLocaleTimeString(),
+    },
+    {
+      id: 3,
+      level: "INFO",
+      text: `Ingress monitoring initialized for ${deployment?.repository?.full_name || deploymentId}`,
+      time: new Date().toLocaleTimeString(),
+    },
   ]);
 
-  // Simulate ongoing incoming traffic logs if streamActive
+  // Sync real events from backend deployment record
   useEffect(() => {
-    if (!streamActive) return;
-    const interval = setInterval(() => {
-      setRuntimeLogs((prev) => [
-        ...prev,
-        {
-          id: Date.now(),
-          level: "INFO",
-          text: `GET /api/v1/health 200 OK in ${(Math.random() * 3 + 1).toFixed(2)}ms`,
-          time: new Date().toLocaleTimeString(),
-        },
-      ]);
-    }, 4500);
+    if (deployment?.events && deployment.events.length > 0) {
+      const mapped = deployment.events.map((ev, idx) => ({
+        id: idx + 1,
+        level: (ev.status === "ERROR" || ev.status === "FAILED"
+          ? "ERROR"
+          : ev.status === "WARNING"
+          ? "WARN"
+          : "INFO") as "INFO" | "WARN" | "ERROR",
+        text: `[${ev.stage || "PIPELINE"}] ${ev.message || ev.status || "Pipeline event logged"}`,
+        time: ev.timestamp
+          ? new Date(ev.timestamp as string).toLocaleTimeString()
+          : new Date().toLocaleTimeString(),
+      }));
 
-    return () => clearInterval(interval);
-  }, [streamActive]);
+      // Ingress rule entry
+      mapped.push({
+        id: mapped.length + 1,
+        level: "INFO",
+        text: `Traefik router registered rule: Host(\`${host}\`)`,
+        time: new Date().toLocaleTimeString(),
+      });
+
+      setRuntimeLogs(mapped);
+    }
+  }, [deployment, host]);
 
   useEffect(() => {
     if (terminalRef.current) {
@@ -149,12 +222,14 @@ export default function FinalDeploymentView({
             </h3>
           </div>
           <span className="text-xs font-mono text-emerald-400">
-            All 7 verification gates passed (15.8s)
+            {activeStageIdx === DEPLOY_STAGES.length - 1
+              ? "All 7 verification gates passed"
+              : `Stage ${activeStageIdx + 1} of 7: ${DEPLOY_STAGES[activeStageIdx].label}`}
           </span>
         </div>
-        <DeploymentStageRail activeIdx={DEPLOY_STAGES.length - 1} />
+        <DeploymentStageRail activeIdx={activeStageIdx} />
         <div className="pt-3 border-t border-zinc-800">
-          <DeploymentWaterfall activeIdx={DEPLOY_STAGES.length - 1} />
+          <DeploymentWaterfall activeIdx={activeStageIdx} />
         </div>
       </div>
 
@@ -162,8 +237,9 @@ export default function FinalDeploymentView({
       <VerifiedLiveAppCard
         url={appUrl}
         displayUrl={`${appUrl} (Ingress Route)`}
-        repoName={deployment?.repository?.full_name || "agentcloud/fastapi-service"}
+        repoName={deployment?.repository?.full_name || "Repository"}
         branch={deployment?.repository?.default_branch || "main"}
+        celebrate={deployment?.state === "RUNNING"}
       />
 
       {/* Production Live URL Card */}

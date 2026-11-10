@@ -2,7 +2,7 @@ import os
 # pyrefly: ignore [missing-import]
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(override=True)
 
 
 def _bool(name: str, default: bool = False) -> bool:
@@ -57,7 +57,7 @@ class Settings:
 
     # URLs
     BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000")  # public URL of this API
-    FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:8501")
+    FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000/projects/new")
     COOKIE_SECURE = _bool("COOKIE_SECURE", BACKEND_URL.startswith("https://"))
 
     # Infrastructure
@@ -69,12 +69,46 @@ class Settings:
     DOCKER_TESTER_TOKEN = os.getenv("DOCKER_TESTER_TOKEN", "")
     SANDBOX_IMAGE = os.getenv("SANDBOX_IMAGE", "agentcloud-analyzer-sandbox:latest")
     APPS_DOMAIN = os.getenv("APPS_DOMAIN", "localhost")
+    APPS_PUBLIC_PORT = os.getenv("APPS_PUBLIC_PORT", "")
+    APPS_SCHEME = os.getenv(
+        "APPS_SCHEME",
+        "https"
+        if os.getenv("ENVIRONMENT") == "production"
+        or os.getenv("APPS_DOMAIN", "").endswith(".in")
+        or os.getenv("APPS_DOMAIN", "").endswith(".com")
+        else "http",
+    )
+    APPS_ROUTING_MODE = os.getenv(
+        "APPS_ROUTING_MODE",
+        "subdomain" if os.getenv("APPS_DOMAIN", "localhost") == "localhost" else "pathprefix",
+    ).lower()
+
+    @classmethod
+    def get_app_url(cls, slug: str) -> str:
+        domain = cls.APPS_DOMAIN
+        port = cls.APPS_PUBLIC_PORT
+        scheme = cls.APPS_SCHEME
+        mode = cls.APPS_ROUTING_MODE
+        port_suffix = f":{port}" if port and port not in ("80", "443") else ""
+
+        if domain == "localhost":
+            dev_port = port_suffix or ":8080"
+            return f"http://{slug}.apps.localhost{dev_port}"
+        if mode == "pathprefix":
+            return f"{scheme}://{domain}{port_suffix}/apps/{slug}"
+        return f"{scheme}://{slug}.{domain}{port_suffix}"
     PIPELINE_EXECUTOR = os.getenv("PIPELINE_EXECUTOR", "celery")  # celery | inline
     USE_CELERY = _bool("USE_CELERY", PIPELINE_EXECUTOR == "celery")
 
     # Sessions & secrets
     SESSION_TTL_HOURS = int(os.getenv("SESSION_TTL_HOURS", "24"))
-    SECRETS_ENCRYPTION_KEY = os.getenv("SECRETS_ENCRYPTION_KEY")  # Fernet key
+    _raw_secrets_key = (os.getenv("SECRETS_ENCRYPTION_KEY") or "").strip()
+    if not _raw_secrets_key:
+        import base64
+        import hashlib
+        _derived = hashlib.sha256(b"agentcloud-secrets-encryption-key-fallback").digest()
+        _raw_secrets_key = base64.urlsafe_b64encode(_derived).decode()
+    SECRETS_ENCRYPTION_KEY = _raw_secrets_key  # Fernet key
     JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "agentcloud-default-jwt-secret-key-change-in-production")
     JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
     ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "1440"))

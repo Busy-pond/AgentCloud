@@ -5,10 +5,10 @@ import { useParams, useRouter } from "next/navigation";
 import { Trash2, Save, ShieldCheck, GitBranch } from "lucide-react";
 import Navbar from "@/components/layout/Navbar";
 import ProjectWorkspaceHeader from "@/components/deployment/ProjectWorkspaceHeader";
-import SecretsTable from "@/components/settings/SecretsTable";
+import SecretsTable, { SecretRow } from "@/components/settings/SecretsTable";
 import { deploymentsApi } from "@/lib/api/deploymentsApi";
 import { projectsApi } from "@/lib/api/projectsApi";
-import { Project } from "@/lib/api/types";
+import { Project, DeploymentRecord } from "@/lib/api/types";
 
 function ProjectSettingsContent() {
   const params = useParams<{ id: string }>();
@@ -16,6 +16,8 @@ function ProjectSettingsContent() {
   const id = params?.id || "";
 
   const [project, setProject] = useState<Project | null>(null);
+  const [deployment, setDeployment] = useState<DeploymentRecord | null>(null);
+  const [secretsList, setSecretsList] = useState<SecretRow[]>([]);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [repoUrl, setRepoUrl] = useState("");
@@ -27,14 +29,78 @@ function ProjectSettingsContent() {
   const [successMsg, setSuccessMsg] = useState("");
 
   const loadData = async () => {
+    let currentProject: Project | null = null;
     try {
-      const p = await projectsApi.getById(id);
-      setProject(p);
-      setName(p.name);
-      setDescription(p.description);
-      setRepoUrl(p.repo);
+      currentProject = await projectsApi.getById(id);
+      setProject(currentProject);
+      setName(currentProject.name);
+      setDescription(currentProject.description);
+      setRepoUrl(currentProject.repo);
     } catch (err) {
       console.error(err);
+    }
+
+    try {
+      const d = await deploymentsApi.getDeployment(id);
+      setDeployment(d);
+      if ((!currentProject || !currentProject.repo) && d) {
+        const repoName =
+          d.repository?.name ||
+          d.repository?.full_name?.split("/")[1] ||
+          d.slug ||
+          `Project ${d.id.slice(0, 8)}`;
+        const repoSlug = d.repository?.full_name
+          ? `github.com/${d.repository.full_name}`
+          : "";
+        const synProject: Project = {
+          id: d.id,
+          name: repoName,
+          description: `Cloud-native deployment for ${
+            d.repository?.full_name || d.slug || d.id
+          }`,
+          status: (d.state === "RUNNING" || d.state === "LIVE"
+            ? "Deployed"
+            : d.state === "FAILED" || d.state === "BLOCKED"
+            ? "Failed"
+            : "Processing") as Project["status"],
+          updated: "Just now",
+          repo: repoSlug,
+          url: d.url,
+        };
+        setProject(synProject);
+        setName(synProject.name);
+        setDescription(synProject.description);
+        setRepoUrl(synProject.repo);
+      }
+    } catch {
+      // Standby deployment
+    }
+
+    try {
+      const secData = await deploymentsApi.getSecrets(id);
+      const configuredKeys = secData?.keys || [];
+      const missingKeys = secData?.missing || [];
+
+      const rows: SecretRow[] = [
+        ...configuredKeys.map((k) => ({
+          key: k,
+          value: "••••••••••••••••",
+          environments: ["Production", "Preview"] as Array<"Production" | "Preview" | "Development">,
+          revealed: false,
+        })),
+        ...missingKeys
+          .filter((m) => !configuredKeys.includes(m))
+          .map((m) => ({
+            key: m,
+            value: "Not configured (Required by AST scan)",
+            environments: ["Production"] as Array<"Production" | "Preview" | "Development">,
+            revealed: true,
+          })),
+      ];
+      setSecretsList(rows);
+    } catch (err) {
+      console.error("Failed to fetch deployment secrets:", err);
+      setSecretsList([]);
     }
   };
 
@@ -56,8 +122,9 @@ function ProjectSettingsContent() {
   const handleSaveSecrets = async (secretsMap: Record<string, string>) => {
     try {
       await deploymentsApi.submitSecrets(id, secretsMap);
-    } catch {
-      // Optimistically handled in SecretsTable
+      await loadData();
+    } catch (err) {
+      console.error("Error submitting secrets:", err);
     }
   };
 
@@ -83,12 +150,13 @@ function ProjectSettingsContent() {
           projectId={id}
           activeTab="settings"
           project={project}
+          deployment={deployment}
           onRefresh={loadData}
         />
 
         <section className="max-w-4xl space-y-6 py-6 pb-20">
           {/* Secrets Vault Table */}
-          <SecretsTable onSaveSecrets={handleSaveSecrets} />
+          <SecretsTable initialSecrets={secretsList} onSaveSecrets={handleSaveSecrets} />
 
           {/* Branch & Pre-Deployment Gate Rules */}
           <div className="rounded-lg border border-zinc-800 bg-[#121215] p-5">

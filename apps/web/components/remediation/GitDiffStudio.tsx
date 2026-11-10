@@ -181,34 +181,44 @@ export default function GitDiffStudio({
 
         {/* Right Diff Panel */}
         <div className="lg:col-span-9">
-          {/* Active File Banner */}
-          {activeFile && (
-            <div className="flex items-center justify-between border-b border-zinc-800 bg-[#121215] px-4 py-2 font-mono text-xs">
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-zinc-200">
-                  {activeFile.file_path}
-                </span>
-                <span
-                  className={`rounded border px-1.5 py-0.5 text-[10px] uppercase ${
-                    activeFile.change_type === "added"
-                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
-                      : "border-blue-500/30 bg-blue-500/10 text-blue-400"
-                  }`}
-                >
-                  {activeFile.change_type}
-                </span>
+          {!activeFile ? (
+            <div className="flex flex-col items-center justify-center p-16 text-center text-xs text-zinc-500">
+              <Check className="mb-2 h-7 w-7 text-emerald-400" />
+              <div className="text-sm font-semibold text-zinc-200">
+                Clean Build — No Code Changes Required
               </div>
-              <div className="flex items-center gap-2 text-[11px]">
-                <span className="text-emerald-400">
-                  +{activeFile.insertions} additions
-                </span>
-                <span className="text-zinc-600">•</span>
-                <span className="text-rose-400">
-                  -{activeFile.deletions} deletions
-                </span>
-              </div>
+              <p className="mt-1 text-zinc-500">
+                All pre-deployment verification gates passed without requiring code patches.
+              </p>
             </div>
-          )}
+          ) : (
+            <div>
+              {/* Active File Banner */}
+              <div className="flex items-center justify-between border-b border-zinc-800 bg-[#121215] px-4 py-2 font-mono text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-zinc-200">
+                    {activeFile.file_path}
+                  </span>
+                  <span
+                    className={`rounded border px-1.5 py-0.5 text-[10px] uppercase ${
+                      activeFile.change_type === "added"
+                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
+                        : "border-blue-500/30 bg-blue-500/10 text-blue-400"
+                    }`}
+                  >
+                    {activeFile.change_type}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 text-[11px]">
+                  <span className="text-emerald-400">
+                    +{activeFile.insertions} additions
+                  </span>
+                  <span className="text-zinc-600">•</span>
+                  <span className="text-rose-400">
+                    -{activeFile.deletions} deletions
+                  </span>
+                </div>
+              </div>
 
           {/* Diff Lines Renderer */}
           {viewMode === "unified" ? (
@@ -293,6 +303,8 @@ export default function GitDiffStudio({
                   );
                 })}
               </div>
+            </div>
+          )}
             </div>
           )}
         </div>

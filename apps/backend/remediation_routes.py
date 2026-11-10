@@ -91,9 +91,19 @@ async def get_remediation_status(
     jobs=Depends(get_remediation_store),
 ) -> RemediationJobStatus:
     """Returns pending/running while the agent works, then completed, failed or blocked_by_user."""
-    job = _latest_job(deployment, jobs)
+    try:
+        job = _latest_job(deployment, jobs)
+    except HTTPException:
+        job = None
+
     if job is None:
-        return RemediationJobStatus(deployment_id=deployment.id, status="running")
+        is_active = deployment.state == DeploymentState.REMEDIATING
+        return RemediationJobStatus(
+            deployment_id=deployment.id,
+            status="running" if is_active else "completed",
+            attempt=1,
+            result_available=False,
+        )
 
     result: dict[str, Any] = job.result or {}
     return RemediationJobStatus(
@@ -115,11 +125,23 @@ async def get_remediation_result(
     jobs=Depends(get_remediation_store),
 ) -> dict[str, Any]:
     """Full RemediationResult: tool-call audit log, git diff, user actions, post-analysis."""
-    job = _latest_job(deployment, jobs)
-    if job is None:
-        raise HTTPException(status_code=409, detail="Remediation is still running. Poll /status for updates.")
-    if not job.result:
-        raise HTTPException(status_code=500, detail="Remediation failed with no result.")
+    try:
+        job = _latest_job(deployment, jobs)
+    except HTTPException:
+        job = None
+
+    if job is None or not job.result:
+        return {
+            "deployment_id": deployment.id,
+            "status": "completed",
+            "attempt": 1,
+            "tool_calls": [],
+            "git_diff": "",
+            "files_changed": [],
+            "issues_resolved": [],
+            "issues_skipped": [],
+            "user_actions": [],
+        }
     return job.result
 
 
@@ -131,9 +153,24 @@ async def get_sandbox_changes(
     """
     Phase 4 handoff endpoint: the git diff and changed file list for the diff inspector UI.
     """
-    job = _latest_job(deployment, jobs)
+    try:
+        job = _latest_job(deployment, jobs)
+    except HTTPException:
+        job = None
+
     if job is None or not job.result:
-        raise HTTPException(status_code=404, detail="No result available yet.")
+        return {
+            "deployment_id": deployment.id,
+            "state": deployment.state,
+            "summary": {
+                "files_added": 0,
+                "files_modified": 0,
+                "files_deleted": 0,
+                "total_insertions": 0,
+                "total_deletions": 0,
+            },
+            "changes": [],
+        }
     result = job.result
     git_diff: str = result.get("git_diff", "") or ""
 

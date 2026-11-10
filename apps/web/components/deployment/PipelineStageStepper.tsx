@@ -58,6 +58,7 @@ function computeStageRank(state: DeploymentState): number {
     case "QUEUED":
     case "CLONING":
     case "SCANNING":
+    case "BLOCKED":
       return 1;
     case "SCAN_COMPLETED":
     case "SANDBOX_PROVISIONING":
@@ -70,7 +71,6 @@ function computeStageRank(state: DeploymentState): number {
     case "PASSED":
     case "AWAITING_APPROVAL":
     case "AWAITING_SECRETS":
-    case "BLOCKED":
     case "BUILDING":
     case "DEPLOYING":
     case "RUNNING":
@@ -79,7 +79,7 @@ function computeStageRank(state: DeploymentState): number {
     case "ERROR":
     case "CANCELLING":
     case "CANCELLED":
-      return 2;
+      return 1;
     default:
       return 1;
   }
@@ -118,6 +118,13 @@ export default function PipelineStageStepper({
         };
       }
       return { status: "completed", subtext: stage.defaultSubtext };
+    }
+
+    if (currentState === "BLOCKED") {
+      if (stage.id === 1) {
+        return { status: "gate", subtext: "Blocked by scan findings" };
+      }
+      return { status: "pending", subtext: stage.defaultSubtext };
     }
 
     if (isTerminalFailure) {
