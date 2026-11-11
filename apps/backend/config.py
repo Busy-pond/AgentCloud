@@ -65,7 +65,7 @@ class Settings:
     # a postgresql://user:password@host/db URI in any committed file.
     DATABASE_URL = _build_database_url()
     REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-    DOCKER_TESTER_URL = os.getenv("DOCKER_TESTER_URL")
+    DOCKER_TESTER_URL = os.getenv("DOCKER_TESTER_URL", "http://docker-tester:9999")
     DOCKER_TESTER_TOKEN = os.getenv("DOCKER_TESTER_TOKEN", "")
     SANDBOX_IMAGE = os.getenv("SANDBOX_IMAGE", "agentcloud-analyzer-sandbox:latest")
     APPS_DOMAIN = os.getenv("APPS_DOMAIN", "localhost")

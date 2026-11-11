@@ -8,10 +8,10 @@ Integration tests for the Member 4 deployment API endpoints:
 - GET /deployments/{id}/stream (SSE)
 """
 
-import json
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock
 from starlette.testclient import TestClient
 
 backend_dir = Path(__file__).resolve().parents[1]
@@ -20,9 +20,10 @@ if str(backend_dir) not in sys.path:
 
 from main import app
 from db import Database
-from dependencies import get_session_store
+from dependencies import get_docker_tester, get_session_store
 from deployment_state import DeploymentState
 from deployment_routes import deployment_store
+from docker_tester_client import DockerTesterClient
 from stores import SqlSessionStore
 
 
@@ -31,11 +32,15 @@ class DeploymentRoutesTests(unittest.TestCase):
         self.db = Database("sqlite://")
         self.db.create_all()
         self.sessions = SqlSessionStore(self.db)
-        code, rec = self.sessions.create(installation_id=101, github_user_id=501, github_login="tester")
+        code, rec = self.sessions.create(installation_id=101, github_user_id=501, github_login="lead-engineer")
         token, _ = self.sessions.redeem_login_code(code)
         self.owner_key = rec.owner_key
         self.headers = {"Authorization": f"Bearer {token}"}
+
+        mock_tester = MagicMock(spec=DockerTesterClient)
+        mock_tester.base_url = "http://docker-tester:9999"
         app.dependency_overrides[get_session_store] = lambda: self.sessions
+        app.dependency_overrides[get_docker_tester] = lambda: mock_tester
         self.client = TestClient(app)
 
     def tearDown(self):
@@ -62,7 +67,7 @@ class DeploymentRoutesTests(unittest.TestCase):
         self.assertEqual(status_data["initial_commit_sha"], "commit_abc123")
 
     def test_cancel_deployment_endpoint(self):
-        # Create deployment directly in store
+        # Create deployment directly in store with owner
         record = deployment_store.create({"name": "cancel-repo"}, owner_key=self.owner_key)
         response = self.client.post(f"/deployments/{record.id}/cancel", headers=self.headers)
         self.assertEqual(response.status_code, 200)

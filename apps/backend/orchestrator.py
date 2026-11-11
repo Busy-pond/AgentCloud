@@ -13,6 +13,7 @@ Core workflow orchestrator for Member 4:
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone, timedelta
 import hashlib
 import logging
 from dataclasses import dataclass
@@ -235,11 +236,13 @@ class PipelineOrchestrator:
             # -------------------------------------------------------------
             gate_error = self._evaluate_deployment_gates(record)
             if gate_error:
+                approval_expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
                 return self.store.transition(
                     deployment_id,
                     DeploymentState.BLOCKED,
                     expected_version=record.version,
                     error=gate_error,
+                    approval_expires_at=approval_expires_at,
                 )
 
             # -------------------------------------------------------------

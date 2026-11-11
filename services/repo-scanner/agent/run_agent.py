@@ -56,10 +56,20 @@ from typing import Any, Callable
 _HERE = Path(__file__).resolve().parent
 _AGENT_ROOT = _HERE.parent
 _DOCKER_TESTER_SRC = _AGENT_ROOT.parent.parent / "docker-tester" / "src"
+_GUARDRAILS_PARENT = _AGENT_ROOT.parent.parent
 
-for _p in (_AGENT_ROOT, _DOCKER_TESTER_SRC):
+for _p in (_AGENT_ROOT, _DOCKER_TESTER_SRC, _GUARDRAILS_PARENT):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
+
+try:
+    from guardrails.policy_engine import default_policy_engine, PolicyViolationError
+    from guardrails.secret_redactor import default_redactor
+except ImportError:
+    default_policy_engine = None  # type: ignore
+    default_redactor = None  # type: ignore
+    class PolicyViolationError(PermissionError):  # type: ignore
+        pass
 
 from agent.llm_providers import get_provider, ProviderAdapter
 from agent.sandbox_tools import SandboxTools, SandboxToolError, WORKSPACE_PATH
@@ -927,6 +937,16 @@ class RunAgent:
         if isinstance(args.get("path"), str) and args["path"].startswith(WORKSPACE_PATH):
             args = {**args, "path": args["path"][len(WORKSPACE_PATH):].lstrip("/") or "."}
         try:
+            # Deterministic Policy Engine gate
+            if default_policy_engine is not None:
+                decision = default_policy_engine.evaluate_action(
+                    subject=self.sandbox_id,
+                    action_name=name,
+                    parameters=args,
+                )
+                if not decision.allowed:
+                    raise PolicyViolationError(decision)
+
             if name == "list_files":
                 res = self.tools.list_files(args.get("path", "."))
                 summary = f"Listed {len(res)} entries"
@@ -996,6 +1016,9 @@ class RunAgent:
                     arguments=args, result_summary=summary, success=False))
                 return result, False
 
+            if default_redactor is not None and isinstance(result, str):
+                result = default_redactor.redact(result)
+
             self._tool_log.append(ToolCallLog(
                 sequence=self._seq, tool_name=name,
                 arguments=args, result_summary=summary, success=True))
@@ -1003,6 +1026,8 @@ class RunAgent:
 
         except Exception as exc:
             err = str(exc)
+            if default_redactor is not None:
+                err = default_redactor.redact(err)
             logger.warning("[RunAgent] Tool %r failed: %s", name, err)
             self._tool_log.append(ToolCallLog(
                 sequence=self._seq, tool_name=name,

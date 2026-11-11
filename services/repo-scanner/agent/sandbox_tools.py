@@ -107,9 +107,18 @@ class SandboxTools:
 
     @staticmethod
     def _safe_rel(path: str) -> str:
-        cleaned = (path or ".").replace("\\", "/").lstrip("/")
-        if ".." in cleaned.split("/"):
+        if not path or not isinstance(path, str):
+            raise SandboxToolError("Path is required")
+        raw = path.replace("\\", "/")
+        if raw.startswith("/"):
+            raise SandboxToolError(f"Absolute path '{path}' is not permitted; paths must be relative to repository")
+        cleaned = raw.lstrip("/")
+        parts = cleaned.split("/")
+        if ".." in parts:
             raise SandboxToolError(f"Path '{path}' must not contain '..'")
+        filename = parts[-1].lower()
+        if filename.startswith(".env") or filename.endswith((".pem", ".key", ".pfx", ".der")) or filename in ("credentials.json", "secrets.json", "id_rsa"):
+            raise SandboxToolError(f"Access to sensitive file '{path}' is strictly blocked by security policy")
         return cleaned or "."
 
     def _request(self, method: str, path: str, **kwargs: Any) -> Any:
@@ -221,8 +230,8 @@ class SandboxTools:
 
     def search_files(self, pattern: str, file_pattern: str = "*") -> list[dict[str, Any]]:
         """Ripgrep-style search: find lines matching `pattern` in files matching `file_pattern`."""
+        argv = ["grep", "-rn", f"--include={file_pattern or '*'}", "--exclude-dir=.git", "-E", "--", pattern, WORKSPACE_PATH]
         if getattr(self, "_client", None) is not None:
-            argv = ["grep", "-rn", f"--include={file_pattern or '*'}", "--exclude-dir=.git", "-E", "--", pattern, WORKSPACE_PATH]
             result = self._exec(argv, timeout=60)
             if result["exit_code"] not in (0, 1):
                 raise SandboxToolError(f"search_files failed: {result['stderr']}")
@@ -238,10 +247,9 @@ class SandboxTools:
                     matches.append({"file": file_path, "line": line_no, "content": parts[2]})
             return matches
 
-        cmd = f"grep -rn --include='{file_pattern}' -E '{pattern}' {WORKSPACE_PATH} 2>/dev/null | head -100"
-        result = self._exec_shell(cmd)
+        res = self._exec(argv, timeout=60)
         matches = []
-        for line in result.stdout.splitlines():
+        for line in res.stdout.splitlines()[:100]:
             if ":" in line:
                 parts = line.split(":", 2)
                 if len(parts) >= 3:
@@ -314,6 +322,10 @@ class SandboxTools:
     def delete_file(self, path: str) -> bool:
         """Delete a file from the sandbox workspace."""
         rel = self._safe_rel(path)
+        filename = rel.split("/")[-1].lower()
+        if filename in ("package.json", "requirements.txt", "pyproject.toml", "pom.xml", "go.mod", "cargo.toml", ".git", "id_rsa") or filename.startswith(".env") or filename.endswith((".key", ".pem")):
+            raise SandboxToolError(f"Deleting critical project file '{path}' is blocked by security policy")
+
         if getattr(self, "_client", None) is not None:
             self._request("DELETE", "/files", params={"path": rel})
             return True
@@ -330,27 +342,38 @@ class SandboxTools:
 
     def run_command(self, command: str, timeout: int = 60) -> dict[str, Any]:
         """Execute command in sandbox."""
+        if any(ch in _SHELL_METACHARS for ch in command):
+            raise SandboxToolError("Shell operators (; | & < > ` $ \\) are not allowed; run one command at a time")
+        try:
+            argv = shlex.split(command)
+        except ValueError as exc:
+            raise SandboxToolError(f"Could not parse command: {exc}") from exc
+        if not argv:
+            raise SandboxToolError("Empty command")
+        binary = argv[0].rsplit("/", 1)[-1]
+        if binary not in ALLOWED_BINARIES:
+            raise SandboxToolError(f"'{binary}' is not allowed. Allowed: {', '.join(sorted(ALLOWED_BINARIES))}")
+
+        # Block dangerous inline scripting flags
+        if binary in ("python", "python3") and any(a in ("-c", "-m") and idx + 1 < len(argv) and any(
+            bad in argv[idx + 1].lower() for bad in ("os.", "subprocess.", "shutil.", "pty.", "socket.")
+        ) for idx, a in enumerate(argv)):
+            raise SandboxToolError("Arbitrary inline Python script execution is forbidden by security policy")
+
+        if binary == "node" and any(a == "-e" for a in argv):
+            raise SandboxToolError("Inline Node script execution is forbidden by security policy")
+
+        timeout_val = max(1, min(int(timeout), MAX_COMMAND_TIMEOUT))
+
         if getattr(self, "_client", None) is not None:
-            if any(ch in _SHELL_METACHARS for ch in command):
-                raise SandboxToolError("Shell operators (; | & < > ` $ \\) are not allowed; run one command at a time")
-            try:
-                argv = shlex.split(command)
-            except ValueError as exc:
-                raise SandboxToolError(f"Could not parse command: {exc}") from exc
-            if not argv:
-                raise SandboxToolError("Empty command")
-            binary = argv[0].rsplit("/", 1)[-1]
-            if binary not in ALLOWED_BINARIES:
-                raise SandboxToolError(f"'{binary}' is not allowed. Allowed: {', '.join(sorted(ALLOWED_BINARIES))}")
-            result = self._exec(argv, timeout=max(1, min(int(timeout), MAX_COMMAND_TIMEOUT)), workdir=WORKSPACE_PATH)
+            result = self._exec(argv, timeout=timeout_val, workdir=WORKSPACE_PATH)
             return {
                 "returncode": result["exit_code"],
                 "stdout": result["stdout"][:4000],
                 "stderr": result["stderr"][:2000],
             }
 
-        cmd = f"cd {WORKSPACE_PATH} && {command}"
-        res = self._exec_shell(cmd, timeout=timeout)
+        res = self._exec(argv, timeout=timeout_val, workdir=WORKSPACE_PATH)
         return {
             "returncode": res.returncode,
             "stdout": res.stdout[:4000],

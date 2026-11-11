@@ -19,6 +19,7 @@ from sandbox.exceptions import (
     SandboxResourceError,
     SandboxExecutionError,
     SandboxSecurityError,
+    SandboxNotFoundError,
 )
 
 
@@ -157,6 +158,7 @@ class DockerSandboxProvider(SandboxProvider):
                 mem_limit=config.memory_limit_bytes,
                 pids_limit=config.pids_limit,
                 privileged=False,
+                cap_drop=["ALL"],
                 security_opt=["no-new-privileges:true"],
                 labels={
                     "agentcloud.sandbox.id": self._sandbox_id,

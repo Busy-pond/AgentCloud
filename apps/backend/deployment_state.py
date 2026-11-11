@@ -105,6 +105,7 @@ class DeploymentRecord:
     # Gates and approvals
     requires_manual_approval: bool = False
     approved_by: Optional[str] = None
+    approval_expires_at: Optional[datetime] = None
 
     def calculate_artifact_hash(self, workspace_content: bytes) -> str:
         """Create a cryptographic digest of the workspace archive."""
@@ -151,17 +152,20 @@ class DurableDeploymentStore:
 
     def create(
         self,
-        repository: dict[str, Any],
+        repository: Optional[dict[str, Any]] = None,
         initial_commit_sha: Optional[str] = None,
+        deployment_id: Optional[str] = None,
         owner_key: str = "",
+        approval_expires_at: Optional[datetime] = None,
     ) -> DeploymentRecord:
         with self._lock:
-            deployment_id = str(uuid4())
+            dep_id = deployment_id or str(uuid4())
             record = DeploymentRecord(
-                id=deployment_id,
-                repository=repository,
+                id=dep_id,
+                repository=repository or {},
                 owner_key=owner_key,
                 initial_commit_sha=initial_commit_sha,
+                approval_expires_at=approval_expires_at,
                 state=DeploymentState.QUEUED,
                 version=1,
             )
@@ -170,7 +174,7 @@ class DurableDeploymentStore:
                 "version": 1,
                 "timestamp": record.created_at.isoformat(),
             })
-            self._deployments[deployment_id] = record
+            self._deployments[dep_id] = record
             self._save()
             return record
 
@@ -235,3 +239,6 @@ class DurableDeploymentStore:
             })
             self._save()
             return record
+
+
+DurableDeploymentState = DeploymentState

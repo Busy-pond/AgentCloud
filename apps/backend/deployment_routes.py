@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import asdict, is_dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 import json
 import logging
@@ -73,6 +73,7 @@ class OrchestrationRequest(BaseModel):
 
 class ApprovalRequest(BaseModel):
     approver: str = Field(..., description="User or system entity approving deployment")
+    artifact_hash: Optional[str] = Field(default=None, description="Cryptographic SHA-256 hash of approved workspace")
 
 
 class DeploymentStatusResponse(BaseModel):
@@ -89,7 +90,7 @@ class DeploymentStatusResponse(BaseModel):
 
 async def _run_pipeline_background(deployment_id: str, access_token: str, require_manual_approval: bool) -> None:
     analyzer = RealAnalyzerAdapter(access_token=access_token)
-    docker_tester_url = getattr(settings, "DOCKER_TESTER_URL", "http://localhost:8001")
+    docker_tester_url = settings.DOCKER_TESTER_URL or "http://localhost:8001"
     docker_service = RealDockerTesterAdapter(docker_tester_url=docker_tester_url)
     agent = RealAgentAdapter()
 
@@ -436,7 +437,7 @@ async def cancel_deployment(
     if record is not None:
         _require_owned_durable(record, session)
         analyzer = RealAnalyzerAdapter(access_token="")
-        docker_service = RealDockerTesterAdapter(docker_tester_url=getattr(settings, "DOCKER_TESTER_URL", "http://localhost:8001"))
+        docker_service = RealDockerTesterAdapter(docker_tester_url=settings.DOCKER_TESTER_URL or "http://localhost:8001")
         agent = RealAgentAdapter()
 
         pipeline_orchestrator = PipelineOrchestrator(
@@ -466,11 +467,16 @@ async def cancel_deployment(
 async def approve_deployment(
     deployment_id: str,
     body: ApprovalRequest | None = None,
-    session: SessionRecord = Depends(get_current_session),
+    authorization: str = Header(default=""),
+    sessions=Depends(get_session_store),
     store=Depends(get_deployment_store),
     orchestrator: DeploymentOrchestrator = Depends(get_orchestrator),
     queue: PipelineQueue = Depends(get_pipeline_queue),
 ):
+    from session_auth import bearer_token
+    token = bearer_token(authorization)
+    session = get_current_session(token, sessions)
+
     record = deployment_store.get(deployment_id)
     if record is not None:
         _require_owned_durable(record, session)
@@ -482,13 +488,18 @@ async def approve_deployment(
                     status_code=400,
                     detail=f"Deployment in state {record.state} cannot be manually approved",
                 )
-            record.approved_by = body.approver
+            if record.approval_expires_at and datetime.now(timezone.utc) > record.approval_expires_at:
+                raise HTTPException(status_code=410, detail="Approval request has expired")
+            if body.artifact_hash and record.approved_artifact_hash and body.artifact_hash != record.approved_artifact_hash:
+                raise HTTPException(status_code=409, detail="Approved artifact hash mismatch")
+
+            record.approved_by = session.github_login or body.approver
             deployment_store.transition(
                 deployment_id,
                 DurableDeploymentState.DEPLOYING,
                 expected_version=record.version,
             )
-            await event_broker.publish(deployment_id, "APPROVED", {"approved_by": body.approver})
+            await event_broker.publish(deployment_id, "APPROVED", {"approved_by": record.approved_by})
             return {"deployment_id": record.id, "state": DurableDeploymentState.DEPLOYING}
 
     deployment = get_owned_deployment(deployment_id, session, store)
