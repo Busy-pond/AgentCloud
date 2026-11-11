@@ -291,20 +291,49 @@ class AppDeployer:
             labels[f"traefik.http.routers.{name}.tls.certresolver"] = self.settings.apps_cert_resolver
         return labels
 
-    def ensure_network(self) -> None:
-        try:
-            self.client.networks.get(self.settings.apps_network)
-        except Exception:
-            self.client.networks.create(
-                self.settings.apps_network, driver="bridge", labels={"agentcloud.managed": "true"}
-            )
+    def tenant_network_name(self, tenant_id: str | None) -> str:
+        if not tenant_id:
+            return self.settings.apps_network
+        import hashlib
+        digest = hashlib.sha256(tenant_id.encode("utf-8")).hexdigest()[:12]
+        return f"agentcloud-tenant-{digest}"
 
-    def deploy(self, *, slug: str, image: str, port: int, env: dict[str, str] | None, deployment_id: str) -> dict[str, Any]:
+    def ensure_network(self, network_name: str | None = None, *, tenant_id: str | None = None) -> str:
+        target_net = network_name or self.tenant_network_name(tenant_id)
+        try:
+            self.client.networks.get(target_net)
+        except Exception:
+            labels = {"agentcloud.managed": "true"}
+            if tenant_id:
+                labels["agentcloud.tenant"] = tenant_id[:64]
+            self.client.networks.create(
+                target_net,
+                driver="bridge",
+                options={"com.docker.network.bridge.enable_icc": "true" if tenant_id else "false"},
+                labels=labels,
+            )
+        return target_net
+
+    def deploy(
+        self,
+        *,
+        slug: str,
+        image: str,
+        port: int,
+        env: dict[str, str] | None,
+        deployment_id: str,
+        tenant_id: str | None = None,
+    ) -> dict[str, Any]:
         validate_slug(slug)
         env = validate_env(env)
         name = f"app-{slug}"
-        self.ensure_network()
-        self._remove_container(name)  # redeploy replaces the previous revision
+        target_network = self.ensure_network(tenant_id=tenant_id)
+        existing = None
+        try:
+            existing = self.client.containers.get(name)
+        except Exception:
+            existing = None
+
         labels = {
             "agentcloud.managed": "true",
             LABEL_KIND: "app",
@@ -313,16 +342,57 @@ class AppDeployer:
             LABEL_PORT: str(port),
             **self.router_labels(slug, port),
         }
+        if tenant_id:
+            labels["agentcloud.tenant"] = tenant_id[:64]
+
+        # Blue/green zero-downtime replacement when a live revision already exists
+        launch_name = f"{name}-next" if existing is not None else name
+        if existing is not None:
+            self._remove_container(launch_name)
+
         container = self.client.containers.run(
             image,
-            name=name,
+            name=launch_name,
             detach=True,
-            network=self.settings.apps_network,
+            network=target_network,
             environment=env,
             labels=labels,
             **AppRuntimeConfig.from_settings(self.settings).container_kwargs(),
         )
-        return {"url": self.settings.app_url(slug), "container_id": container.id, "container_name": name, "port": port}
+
+        if existing is not None:
+            healthy = True
+            if hasattr(container, "reload"):
+                for _ in range(10):
+                    try:
+                        container.reload()
+                        if getattr(container, "status", "running") in {"running", "created"}:
+                            break
+                    except Exception:
+                        pass
+                    time.sleep(0.2)
+                if getattr(container, "status", "running") in {"exited", "dead"}:
+                    healthy = False
+            if not healthy:
+                try:
+                    container.remove(force=True)
+                except Exception:
+                    pass
+                raise RuntimeError(f"Replacement container for '{slug}' failed startup check; kept previous revision live")
+            self._remove_container(name)
+            try:
+                container.rename(name)
+            except Exception:
+                pass
+        payload = {
+            "url": self.settings.app_url(slug),
+            "container_id": container.id,
+            "container_name": name,
+            "port": port,
+        }
+        if tenant_id:
+            payload["network"] = target_network
+        return payload
 
     def stop(self, slug: str) -> dict[str, Any]:
         container = self._get(slug)

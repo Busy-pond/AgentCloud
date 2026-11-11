@@ -185,6 +185,8 @@ class RemediationAgent:
         issues: list[dict[str, Any]],
         analysis: dict[str, Any],
         attempt: int = 1,
+        test_failure_summary: str | None = None,
+        previous_files_changed: list[str] | None = None,
     ) -> RemediationResult:
         """
         Run the remediation agent for one attempt.
@@ -229,7 +231,11 @@ class RemediationAgent:
         # 2. Run the agent loop (LLM or dry-run)
         if self._provider is not None:
             post_analysis, resolved_ids, files_changed, diff = self._run_llm_loop(
-                agent_issues, analysis
+                agent_issues,
+                analysis,
+                test_failure_summary=test_failure_summary,
+                previous_files_changed=previous_files_changed,
+                attempt=attempt,
             )
         else:
             # Dry-run mode: simulate what the agent would do
@@ -272,11 +278,20 @@ class RemediationAgent:
         self,
         agent_issues: list[dict[str, Any]],
         analysis: dict[str, Any],
+        test_failure_summary: str | None = None,
+        previous_files_changed: list[str] | None = None,
+        attempt: int = 1,
     ) -> tuple[dict | None, list[str], list[str], str]:
         """
         Execute the LLM function-calling loop via the ProviderAdapter.
         """
-        user_prompt = build_user_prompt(agent_issues, analysis)
+        user_prompt = build_user_prompt(
+            agent_issues,
+            analysis,
+            test_failure_summary=test_failure_summary,
+            previous_files_changed=previous_files_changed,
+            attempt=attempt,
+        )
         files_changed: list[str] = []
         tool_call_count = 0
         post_analysis: dict | None = None
@@ -500,6 +515,7 @@ class RemediationOrchestrator:
         self,
         issues: list[dict[str, Any]],
         analysis: dict[str, Any],
+        test_failure_summary: str | None = None,
     ) -> RemediationResult:
         """
         Run the full remediation loop with circuit-breaker protection.
@@ -510,13 +526,23 @@ class RemediationOrchestrator:
         analysis    Full DeploymentReadinessAnalysis.model_dump() output.
         """
         result = None
+        previous_files_changed: list[str] = []
 
         for attempt in range(1, self.max_attempts + 1):
             logger.info("Remediation attempt %d/%d for sandbox %s",
                         attempt, self.max_attempts, self.sandbox_id)
 
             agent = RemediationAgent(self.sandbox_id, tools=self.tools, require_llm=self.require_llm)
-            result = agent.run(issues, analysis, attempt=attempt)
+            result = agent.run(
+                issues,
+                analysis,
+                attempt=attempt,
+                test_failure_summary=test_failure_summary,
+                previous_files_changed=previous_files_changed or None,
+            )
+            for f in result.files_changed:
+                if f not in previous_files_changed:
+                    previous_files_changed.append(f)
 
             if result.status in (
                 RemediationStatus.COMPLETED,

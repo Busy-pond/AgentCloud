@@ -151,6 +151,8 @@ class PipelineOrchestrator:
             while not test_passed:
                 test_result = await self.tester.run_tests(active_sandbox, scan_report)
                 record.last_test_result = test_result
+                if hasattr(self.store, "update_fields"):
+                    self.store.update_fields(deployment_id, last_test_result=test_result)
 
                 # Check if test passed and no active blockers
                 if test_result.passed:
@@ -193,13 +195,15 @@ class PipelineOrchestrator:
                 )
 
                 # Record the remediation diff into immutable audit history
-                record.remediation_history.append(
-                    RemediationAttemptRecord(
-                        attempt_number=remediation_attempt,
-                        git_diff=remediation_outcome.git_diff,
-                        files_modified=remediation_outcome.files_modified,
-                    )
+                attempt_record = RemediationAttemptRecord(
+                    attempt_number=remediation_attempt,
+                    git_diff=remediation_outcome.git_diff,
+                    files_modified=remediation_outcome.files_modified,
                 )
+                if hasattr(self.store, "record_remediation_attempt"):
+                    self.store.record_remediation_attempt(deployment_id, attempt_record)
+                if attempt_record not in record.remediation_history:
+                    record.remediation_history.append(attempt_record)
 
                 if remediation_outcome.status == "FAILED":
                     reason = f"AI agent failed to resolve defects on attempt {remediation_attempt}: {remediation_outcome.error}"
@@ -229,6 +233,7 @@ class PipelineOrchestrator:
                 DeploymentState.PASSED,
                 expected_version=record.version,
                 approved_artifact_hash=approved_artifact_hash,
+                last_test_result=record.last_test_result,
             )
 
             # -------------------------------------------------------------

@@ -7,8 +7,6 @@ and immutable workspace artifact tracking for Member 4 orchestration.
 from __future__ import annotations
 
 import hashlib
-import os
-import pickle
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import StrEnum
@@ -113,42 +111,19 @@ class DeploymentRecord:
 
 
 class DurableDeploymentStore:
-    """Thread-safe, optimistic-locking repository store for deployment jobs.
-    Implements OCC version checking to eliminate double-delivery worker race conditions.
+    """Thread-safe, optimistic-locking in-memory repository store for unit tests.
+    Runtime deployments persist to PostgreSQL via ``SqlDurableDeploymentStore``.
     """
 
-    PERSISTENCE_PATH = "/tmp/agentcloud_durable_deployments.pkl"
-
-    def __init__(self, persistence_path: Optional[str] = None) -> None:
-        self._persist = not (persistence_path is None and os.getenv("PYTEST_CURRENT_TEST"))
-        self._path = persistence_path or self.PERSISTENCE_PATH
+    def __init__(self, persistence_path: Optional[str] = None) -> None:  # persistence_path kept for call-site compat
         self._deployments: dict[str, DeploymentRecord] = {}
         self._lock = RLock()
-        if self._persist:
-            self._load()
 
     def _load(self) -> None:
-        if not self._persist:
-            return
-        try:
-            if os.path.exists(self._path):
-                with open(self._path, "rb") as f:
-                    data = pickle.load(f)
-                    if isinstance(data, dict):
-                        self._deployments = data
-        except Exception:
-            pass
+        return None
 
     def _save(self) -> None:
-        if not self._persist:
-            return
-        try:
-            tmp_path = f"{self._path}.tmp"
-            with open(tmp_path, "wb") as f:
-                pickle.dump(self._deployments, f)
-            os.replace(tmp_path, self._path)
-        except Exception:
-            pass
+        return None
 
     def create(
         self,
@@ -194,7 +169,23 @@ class DurableDeploymentStore:
         with self._lock:
             if deployment_id in self._deployments:
                 del self._deployments[deployment_id]
-                self._save()
+
+    def update_fields(self, deployment_id: str, **updates: Any) -> Optional[DeploymentRecord]:
+        with self._lock:
+            record = self._deployments.get(deployment_id)
+            if not record:
+                return None
+            for key, val in updates.items():
+                if hasattr(record, key):
+                    setattr(record, key, val)
+            record.updated_at = datetime.now(timezone.utc)
+            return record
+
+    def record_remediation_attempt(self, deployment_id: str, attempt: RemediationAttemptRecord) -> None:
+        with self._lock:
+            record = self._deployments.get(deployment_id)
+            if record and attempt not in record.remediation_history:
+                record.remediation_history.append(attempt)
 
     def transition(
         self,

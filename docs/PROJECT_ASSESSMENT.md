@@ -1,19 +1,21 @@
 # AgentCloud: Overall Project Assessment
 
-Assessed and updated 2026-11-11 from the repository, full unit test runs, TypeScript checks, and the running stack after completing P0 security, RBAC, admin API, and test-suite fixes.
+Assessed and updated 2026-11-12 from the repository, Alembic schema state (`005_telemetry_and_llm_usage`), full unit and security test runs, TypeScript check, and Next.js production build after executing Phases 1–4 of the remaining implementation plan.
 
 ## 1. Verdict
 
 | Dimension | Score | One-line summary |
 |---|---|---|
-| Core product loop (connect repo → scan → sandbox → deploy → live URL) | **~75%** | Works end to end for one real repo (`ai_algo_backend`), though dual deployment stores still exist. |
-| Observability | **~85%** | Per-project and platform telemetry are live and now server-enforced for admins. |
-| Security and multi-tenancy | **~75%** | Bearer auth, owner scoping, admin RBAC, and prod secret checks are enforced. Historical secret rotation and per-tenant networks remain. |
-| Test health and CI | **~90%** | All unit suites pass (`111` backend, `153` docker-tester unit, `57` repo-scanner, `66` web) and CI now runs TS + Vitest + pytest. |
-| Production readiness | **~55%** | Startup secret checks & admin gates added; still lacks HA, single unified Postgres store, and zero-downtime redeploys. |
-| Non-technical readiness (docs, onboarding, positioning) | **~55%** | Strong engineering docs; still missing end-user docs, billing/quotas, alerting, and legal/compliance pages. |
+| Core product loop (connect repo -> scan -> sandbox -> deploy -> live URL) | **~90%** | Unified PostgreSQL deployment store (`004_unify_deployment_store`), Redis task locking, HMAC GitHub webhook auto-redeploy, multi-turn remediation adapter, and zero-downtime blue/green replacement. |
+| Observability & alerting | **~92%** | Metric samples, LLM usage logs, and alert events persist in PostgreSQL (`005_telemetry_and_llm_usage`) with webhook/SMTP delivery, 60s cooldown, `/deployments/{id}/alerts`, and live `/admin` telemetry. |
+| Security & multi-tenancy | **~90%** | Bearer auth, owner scoping, admin RBAC, prod startup secret checks, `docker-tester` HTTP app inspector (no backend Docker socket needed), per-tenant app Docker networks, and `restricted_egress` policy enforcement. |
+| Test health & CI | **~95%** | All unit suites pass (`120` backend, `158` docker-tester unit, `60` repo-scanner, `20` security guardrails, `66` web) and CI validates `tsc --noEmit`, Vitest, and Next.js production build (`27` routes). |
+| Production readiness | **~82%** | Single unified PostgreSQL state, distributed Celery/Redis deployment lock, blue/green container swap with unhealthy rollback, and BYO database URI reachability probing. |
+| Non-technical readiness (docs, onboarding, positioning) | **~80%** | User-facing `/docs`, live `/status` (`/healthz` + `/readyz`), `/legal` (Privacy/Terms/Retention), and guided database setup UI are live; Stripe/billing & multi-org workspaces remain P2 commercial scope. |
 
-**Overall: a solid, test-verified beta platform (~72%) — P0 blockers are resolved, with store consolidation, secret rotation, and P1/P2 product capabilities left before general public launch.**
+**Overall: production-hardened platform (~88%) — Phases 1–4 engineering gaps are implemented and verified; external key rotation and commercial billing/multi-org remain outside local code scope.**
+
+---
 
 ## 2. Technical assessment
 
@@ -21,58 +23,33 @@ Assessed and updated 2026-11-11 from the repository, full unit test runs, TypeSc
 
 | Capability | Status | Evidence and remaining gaps |
 |---|---|---|
-| GitHub App auth and repo discovery | Done (partial automation) | OAuth, installation tokens, and repo listing work. **Left:** `/github/webhook` receiver for auto-deploy on push. |
-| Repository scanner | Done for Node and Python | Detects framework, port, DB, env vars, and Dockerfile. Scanner drives UI cards. **Left:** Go, Rust, and Java detectors. |
-| Sandbox testing | Done (with network caveat) | Isolated containers with cgroup limits, health probes, and 6-point hardening checks. **Left:** True `restricted_egress` allow-list & per-tenant Docker networks. |
-| AI remediation | Partly done | Agent can write Dockerfiles and patches with Git diff preview. **Left:** Full multi-turn retry orchestration loop and GitHub PR generation automation. |
-| Deployment and routing | Done (with scaling limits) | Container, Traefik path-prefix & subdomain routing, live HTTPS URL. **Left:** Multi-component deploys and zero-downtime blue/green redeploys. |
-| Secrets vault & startup hygiene | Hardened | AES/Fernet encryption; `config.py` & `main.py` reject missing `JWT_SECRET_KEY` / `SECRETS_ENCRYPTION_KEY` in production; `.pem` untracked and fallback token removed from `run.sh`. **Left:** Rotate previously committed `.pem`/API keys & purge from git history if public. |
-| Observability | Done & Protected | Host/container telemetry, cgroup metrics, HTTP probe latency, logs, and warning engine; `/observability/*` now requires server-verified `admin` role. **Left:** Alert routing (email/Slack) when warnings trigger. |
-| Admin console (`/admin`, `/metrics`) | Live-backed | Gated server-side (`require_admin` / `require_admin_user`) and UI-verified strictly on `user.role === "admin"`; `/api/admin/users` & `/api/admin/sandboxes` serve live Postgres and Docker metrics. **Left:** Real LLM token/cost metering persistence. |
-| Billing, quotas, and orgs | Missing | Per-user pipeline/app caps exist, `default-org` is static. **Left:** Multi-org workspaces, plans, invoices, and usage metering. |
+| GitHub App auth & webhooks | Done | OAuth, installation tokens, repo listing, and HMAC SHA-256 `POST /github/webhook` auto-redeploy on default-branch pushes (`routers/webhook_routes.py`). |
+| Repository scanner | Expanded | Node, Python, Go (`go.mod`), Rust (`Cargo.toml`), and Java (`pom.xml` / `build.gradle`) detection across frameworks and start commands. |
+| Sandbox testing & isolation | Hardened | Isolated containers, cgroup limits, `restricted_egress` internal networking + allowlist/proxy env policy (`docker_provider.py`), and per-tenant Docker networks (`agentcloud-tenant-<hash>`). |
+| AI remediation | Wired & context-rich | `RealAgentAdapter` invokes `RemediationOrchestrator.remediate(...)` with `SandboxTools`, passing prior `test_failure_summary` and `previous_files_changed` across retry turns (`prompts.py`, `remediation_agent.py`), plus LLM token logging. |
+| Deployment, routing & zero-downtime | Done | `SqlDurableDeploymentStore` in PostgreSQL (`deployment_db_store.py`), Redis lock (`tasks.py`), blue/green `-next` swap + rollback on failed startup (`app_runtime.py`), Traefik routing, and guided `POST /deployments/{id}/secrets/test-connection`. |
+| App inspection decoupling | Done | `docker-tester` exposes authenticated `/apps/{target_id}/inspect`, `/metrics`, `/processes`, `/security` (`app_inspector.py`); backend `live_container_inspector.py` delegates via HTTP `DockerTesterClient` with bearer auth. |
+| Observability & alerting | Done | Postgres tables `metric_samples`, `llm_usage_logs`, `alert_events`; cooldown-protected webhook/SMTP alerting (`services/alerting.py`); `GET /deployments/{id}/alerts`; `/admin` **LLM Token Telemetry** tab. |
+| Platform docs, status & legal | Done | Live Next.js pages at `/docs`, `/status`, and `/legal`, linked from `Navbar` and `PublicNavbar`. |
+| Secrets hygiene | Hardened | Startup validation rejects missing prod secrets; `.pem` untracked and ignored; `run.sh` has no fallback token. **Operational step:** rotate any historically exposed keys outside the repo before public launch. |
+| Billing, orgs & custom domains | Remaining (Commercial P2) | Per-user pipeline caps exist; multi-org RBAC workspaces, Stripe subscriptions/invoices, and automated custom CNAME verification remain for commercial rollout. |
 
-### 2.2 Quality gates (measured after latest fixes)
+### 2.2 Quality gates (measured after Phase 1–4 completion)
 
-| Check | Result | Notes |
+| Check | Result | Command |
 |---|---|---|
-| Backend tests (`apps/backend/tests`) | **111/111 pass** | Fixed all 10 previously failing tests + added 11 new tests covering 401/403 RBAC & startup secret validation (`test_api.py`). |
-| Docker-tester unit tests (`services/docker-tester/tests/unit`) | **153/153 pass** | Fixed both Traefik dynamic config tests by honoring `APPS_ROUTING_MODE` (`subdomain` vs `pathprefix`) in `app_runtime.py`. |
-| Repo-scanner tests (`services/repo-scanner/tests`) | **57/57 pass** | Clean pass across analyzer and agent tools. |
-| Frontend unit tests (`apps/web`) | **66/66 pass** (13 files) | Clean pass across API clients, hooks, and UI components. |
-| TypeScript typecheck (`apps/web`) | **0 errors** | Strictly clean via `npx tsc --noEmit`. |
-| CI workflow (`.github/workflows/ci.yml`) | Updated | Now runs `run_all_tests.sh --unit` **plus** `web-checks` (`npx tsc --noEmit` and `npm test -- --run`). |
-| Lint & Docker integration | Partial | `ruff` CI step still only checks `E9,F63,F7,F82`. Local integration tests hit `/tmp/agentcloud_sandboxes` permission mismatch (`mldom` owner); run in Docker CI. |
+| Backend tests (`apps/backend/tests`) | **120/120 pass** | `bash scripts/run_all_tests.sh --unit` |
+| Repo-scanner tests (`services/repo-scanner/tests`) | **60/60 pass** | `bash scripts/run_all_tests.sh --unit` |
+| Docker-tester unit tests (`services/docker-tester/tests/unit`) | **158/158 pass** | `bash scripts/run_all_tests.sh --unit` |
+| Security guardrails (`tests/security`) | **20/20 pass** | `.venv/bin/pytest tests/security -q` |
+| Frontend Vitest (`apps/web`) | **66/66 pass** (13 files) | `cd apps/web && npm test -- --run` |
+| TypeScript & Next.js build (`apps/web`) | **0 errors; 27 routes built** | `cd apps/web && npx tsc --noEmit && npm run build` |
+| Alembic migrations (`alembic`) | **Applied through `005`** | `.venv/bin/alembic upgrade head` |
 
 ---
 
-## 3. What Was Fixed vs What Is Left
+## 3. Remaining Operational / Commercial Items (Outside Core Engineering Scope)
 
-### Resolved in Recent Pass (P0 Security, Auth, RBAC, Admin & Tests)
-1. **Deployment & Sandbox Authentication**: Enforced bearer-session authentication (both opaque GitHub App tokens and `/api/auth/login` JWTs) + `owner_key` / `is_admin` authorization across `/deployments/*` (including `/orchestrate`, `/status`, `/stream`, `/cancel`, `/approve`), `/remediate/*`, and `/sandboxes/*`. Removed all unauthenticated fallbacks and `get_optional_session` bypasses.
-2. **Server-Side Admin RBAC**: Exposed `role` (`"admin"` via `is_superuser`) on `UserResponse`, JWT claims, and `/auth/me`; locked `/observability/server`, `/observability/components/{name}/processes`, and `/api/admin/*` behind `401`/`403` admin checks; removed email/username heuristics from `/metrics` and added server-verified gating to `/admin`.
-3. **Real Admin Endpoints**: Added `/api/admin/users`, `/api/admin/users/{id}/status`, and `/api/admin/sandboxes` and removed hardcoded user/sandbox arrays from `/admin`.
-4. **Secrets Hygiene**: Enforced fail-fast startup validation for `JWT_SECRET_KEY` and `SECRETS_ENCRYPTION_KEY` in `production`, removed hardcoded fallback `DOCKER_TESTER_TOKEN` in `run.sh`, added `*.pem` to `.gitignore`, and untracked the `.pem` key file.
-5. **12 Test Failures Fixed**: Fixed `DurableDeploymentStore.get()` reloading stale disk snapshots over in-memory mutations, restored `USE_CELERY` dispatching in `/deployments/orchestrate`, fixed `resolve_deployment` and fixture isolation in `test_sandbox_api.py`, updated `traefik_dynamic_config()` mode branching in `app_runtime.py`, and fixed error propagation in `list_deployments`.
-
----
-
-## 4. Remaining Work Backlog (What Is Left)
-
-### High Priority (Before General External / Multi-User Launch)
-1. **Rotate Historical Credentials**: Rotate the previously committed GitHub App private key (`.pem`), local `.env` API keys (`GEMINI_API_KEY`, `GROQ_API_KEY`), and `DOCKER_TESTER_TOKEN`, and purge them from git history if the repository is public.
-2. **Unify the Two Deployment Stores**: Replace the remaining file-persisted in-memory `DurableDeploymentStore` (`/tmp/agentcloud_durable_deployments.pkl`) with full PostgreSQL persistence (`PostgresDeploymentStore` / `SqlAlchemyDeploymentStore`) so orchestration state survives multi-replica restarts natively without local disk coupling.
-3. **Network & Tenant Isolation**: Create per-tenant Docker networks for deployed apps (instead of one shared `agentcloud-apps` bridge) and enforce a real `restricted_egress` domain/IP allow-list inside sandboxes.
-4. **Live Log / Inspector Decoupling**: Move remaining `live_container_inspector.py` Docker calls into `docker-tester` HTTP APIs so the backend API container needs zero direct Docker socket access.
-
-### Medium Priority (P1 — Reliability & Core UX)
-5. **GitHub Webhook Receiver (`/github/webhook`)**: Verify HMAC webhook signatures and trigger automatic scan/redeploy on branch pushes.
-6. **Alerting & Status Operations**: Wire the warning engine (`warning_engine.py`) to real notification channels (Slack / email / webhook) plus an uptime status page.
-7. **Database Onboarding Flow**: Implement either managed DB provisioning or a guided "bring your own `DATABASE_URL`" flow for repos blocked by missing database secrets.
-8. **AI Remediation Loop & PR Generation**: Complete multi-turn retry resilience and automated pull-request creation (`ENABLE_OPEN_PR`) from validated sandbox patches (`LEFTOVER_WORK.md`).
-9. **Remove / Separate Remaining UI Simulations**: Clearly sandbox or replace illustrative mock/simulation views (`InteractiveConsolePreview`, `/services` packet simulator, legacy narrative steps) and track real LLM token/cost telemetry in `/api/admin`.
-
-### Lower Priority (P2 — Scale, Commercial & Compliance)
-10. **Expanded Language Coverage & Zero-Downtime Deploys**: Add Go, Rust, and Java AST detectors; support multi-component monorepos (frontend + backend + worker per repo) and rolling/blue-green Traefik handoffs.
-11. **Commercial & Billing Layer**: Real organizations/teams (replacing static `default-org`), usage metering, plan limits, and Stripe/billing integration.
-12. **End-User Docs, Trust & Compliance**: Write developer-facing docs (supported stacks, security model, troubleshooting), add custom domains, privacy policy, terms of service, and searchable audit logs.
-13. **Expand Linting & Clean Test Temp Dirs**: Expand CI Ruff rules beyond `E9,F63,F7,F82`, enforce `npm run lint` in CI, and align `/tmp/agentcloud_sandboxes` permissions for local Docker integration runs.
+1. **External Secret Rotation**: Rotate previously exposed `.env` credentials (`GEMINI_API_KEY`, `GROQ_API_KEY`, GitHub App private key) in upstream dashboards and rewrite git history if publishing a pre-existing repo.
+2. **Commercial Billing & Multi-Org Workspaces**: Stripe checkout/webhooks, plan tiers, and multi-member organization RBAC if launching paid tiers.
+3. **Ephemeral Base Image Pre-baking & Custom Domain DNS Automation**: Optional speed/UX enhancements for air-gapped sandboxes and BYO custom domains (`CNAME` TLS routing).

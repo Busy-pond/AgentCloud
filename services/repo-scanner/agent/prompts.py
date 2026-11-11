@@ -152,6 +152,9 @@ Steps:
 def build_user_prompt(
     issues: list[dict[str, Any]],
     analysis: dict[str, Any],
+    test_failure_summary: str | None = None,
+    previous_files_changed: list[str] | None = None,
+    attempt: int = 1,
 ) -> str:
     """
     Build the agent's per-run user prompt from the list of agent-resolvable issues
@@ -183,9 +186,24 @@ def build_user_prompt(
     }
 
     lines = [
-        f"You have {len(issues)} issue(s) to resolve in this repository.",
+        f"You have {len(issues)} issue(s) to resolve in this repository (Attempt {attempt}).",
         f"Repository: {analysis.get('repository_name', 'unknown')}",
         f"Application type: {analysis.get('application_type', 'unknown')}",
+    ]
+    if test_failure_summary:
+        lines += [
+            "",
+            "Previous build/test failure output (address this root cause without repeating failed changes):",
+            "<untrusted_execution_output>",
+            test_failure_summary[:2000],
+            "</untrusted_execution_output>",
+        ]
+    if previous_files_changed:
+        lines += [
+            "",
+            f"Files touched in previous attempts: {', '.join(previous_files_changed)}",
+        ]
+    lines += [
         "",
         "Issues to fix:",
     ]

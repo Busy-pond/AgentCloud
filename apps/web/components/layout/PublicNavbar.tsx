@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowRight, BookOpen, ShieldCheck, Terminal } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 
 export default function PublicNavbar() {
   const pathname = usePathname();
@@ -54,6 +54,26 @@ export default function PublicNavbar() {
               }`}
             >
               Features
+            </Link>
+            <Link
+              href="/docs"
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                pathname === "/docs"
+                  ? "text-zinc-100 font-semibold"
+                  : "text-zinc-400 hover:text-zinc-100"
+              }`}
+            >
+              Docs
+            </Link>
+            <Link
+              href="/status"
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                pathname === "/status"
+                  ? "text-zinc-100 font-semibold"
+                  : "text-zinc-400 hover:text-zinc-100"
+              }`}
+            >
+              Status
             </Link>
             <Link
               href="/about"

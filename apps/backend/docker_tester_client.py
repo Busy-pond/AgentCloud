@@ -122,3 +122,45 @@ class DockerTesterClient:
 
     def component_processes(self, name: str) -> dict[str, Any]:
         return self._request("GET", f"/metrics/components/{name}/processes")
+
+    def inspect_app(self, target_id: str, repo_name: str | None = None, public_url: str = "") -> dict[str, Any] | None:
+        params: dict[str, Any] = {}
+        if repo_name:
+            params["repo_name"] = repo_name
+        if public_url:
+            params["public_url"] = public_url
+        try:
+            return self._request("GET", f"/apps/{target_id}/inspect", params=params, timeout=10)
+        except DockerTesterError as exc:
+            if exc.status_code == 404:
+                return None
+            raise
+
+    def app_metrics_history(self, target_id: str, repo_name: str | None = None, limit: int = 50) -> list[dict[str, Any]] | None:
+        params: dict[str, Any] = {"limit": limit}
+        if repo_name:
+            params["repo_name"] = repo_name
+        try:
+            return self._request("GET", f"/apps/{target_id}/metrics", params=params, timeout=10).get("history")
+        except DockerTesterError as exc:
+            if exc.status_code == 404:
+                return None
+            raise
+
+    def app_processes(self, target_id: str, repo_name: str | None = None) -> list[dict[str, Any]] | None:
+        params = {"repo_name": repo_name} if repo_name else None
+        try:
+            return self._request("GET", f"/apps/{target_id}/processes", params=params, timeout=10).get("processes")
+        except DockerTesterError as exc:
+            if exc.status_code == 404:
+                return None
+            raise
+
+    def app_security(self, target_id: str, repo_name: str | None = None) -> list[dict[str, Any]] | None:
+        params = {"repo_name": repo_name} if repo_name else None
+        try:
+            return self._request("GET", f"/apps/{target_id}/security", params=params, timeout=10).get("controls")
+        except DockerTesterError as exc:
+            if exc.status_code == 404:
+                return None
+            raise

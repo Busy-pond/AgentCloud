@@ -65,6 +65,26 @@ def test_deploy_runs_hardened_container_with_traefik_labels():
     assert "volumes" not in kwargs  # never the Docker socket
 
 
+def test_deploy_isolates_tenant_network_when_tenant_id_supplied():
+    client = MagicMock()
+    client.networks.get.side_effect = Exception("not found")
+    client.containers.get.side_effect = Exception("missing")
+    client.containers.run.return_value = SimpleNamespace(id="cid2")
+    deployer = AppDeployer(lambda: client, SETTINGS)
+
+    res = deployer.deploy(
+        slug="tenant-app",
+        image="agentcloud/app-d1:abc",
+        port=8000,
+        env={},
+        deployment_id="d2",
+        tenant_id="user:42",
+    )
+    assert res["network"].startswith("agentcloud-tenant-")
+    assert client.containers.run.call_args.kwargs["network"] == res["network"]
+    assert client.containers.run.call_args.kwargs["labels"]["agentcloud.tenant"] == "user:42"
+
+
 def test_traefik_dynamic_config_lists_running_apps_only():
     client = MagicMock()
     client.containers.list.return_value = [
@@ -213,3 +233,52 @@ def test_build_timeout_and_path_validation(tmp_path):
         builder.build(repo_root=repo, context="../..", dockerfile="Dockerfile", tag="agentcloud/app-d1:abc", log_key="k")
     with pytest.raises(BuildRequestError):
         builder.build(repo_root=repo, context="api", dockerfile="Dockerfile", tag="evil/image:latest", log_key="k")
+
+
+def test_deploy_blue_green_replaces_existing_and_renames():
+    old_container = MagicMock()
+    new_container = MagicMock()
+    new_container.id = "new-cid"
+    new_container.status = "running"
+
+    client = MagicMock()
+
+    def get_side_effect(name):
+        if name == "app-demo":
+            return old_container
+        raise Exception("missing")
+
+    client.containers.get.side_effect = get_side_effect
+    client.containers.run.return_value = new_container
+
+    res = AppDeployer(lambda: client, SETTINGS).deploy(
+        slug="demo", image="agentcloud/app-d1:v2", port=8000, env={}, deployment_id="d2"
+    )
+    assert res["container_id"] == "new-cid"
+    assert res["container_name"] == "app-demo"
+    assert client.containers.run.call_args.kwargs["name"] == "app-demo-next"
+    old_container.remove.assert_called_once_with(force=True)
+    new_container.rename.assert_called_once_with("app-demo")
+
+
+def test_deploy_blue_green_rolls_back_on_unhealthy_next():
+    old_container = MagicMock()
+    failed_next = MagicMock()
+    failed_next.status = "exited"
+
+    client = MagicMock()
+
+    def get_side_effect(name):
+        if name == "app-demo":
+            return old_container
+        raise Exception("missing")
+
+    client.containers.get.side_effect = get_side_effect
+    client.containers.run.return_value = failed_next
+
+    with pytest.raises(RuntimeError, match="failed startup check"):
+        AppDeployer(lambda: client, SETTINGS).deploy(
+            slug="demo", image="agentcloud/app-d1:bad", port=8000, env={}, deployment_id="d3"
+        )
+    failed_next.remove.assert_called_once_with(force=True)
+    old_container.remove.assert_not_called()

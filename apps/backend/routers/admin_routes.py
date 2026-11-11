@@ -14,11 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 try:
     from apps.backend.core.dependencies import require_admin_user
     from apps.backend.db.session import get_db
+    from apps.backend.models.observability import AlertEvent, LlmUsageLog
     from apps.backend.models.project import Project
     from apps.backend.models.user import User
 except ImportError:
     from core.dependencies import require_admin_user
     from db.session import get_db
+    from models.observability import AlertEvent, LlmUsageLog
     from models.project import Project
     from models.user import User
 
@@ -128,4 +130,58 @@ async def list_platform_sandboxes(
         })
 
     return {"sandboxes": sandboxes}
+
+
+@router.get("/llm-usage")
+async def list_llm_usage(
+    _admin: Annotated[User, Depends(require_admin_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    """Return aggregated real LLM remediation token usage & estimated costs (admin only)."""
+    rows = (
+        await db.execute(
+            select(
+                LlmUsageLog.model,
+                func.count(LlmUsageLog.id),
+                func.coalesce(func.sum(LlmUsageLog.prompt_tokens), 0),
+                func.coalesce(func.sum(LlmUsageLog.completion_tokens), 0),
+                func.coalesce(func.sum(LlmUsageLog.estimated_cost_usd), 0.0),
+            ).group_by(LlmUsageLog.model)
+        )
+    ).all()
+    usage = [
+        {
+            "model": row[0],
+            "calls": int(row[1]),
+            "promptTokens": f"{int(row[2]):,}",
+            "completionTokens": f"{int(row[3]):,}",
+            "cost": f"${float(row[4]):.4f}",
+        }
+        for row in rows
+    ]
+    return {"usage": usage}
+
+
+@router.get("/alerts")
+async def list_recent_alerts(
+    _admin: Annotated[User, Depends(require_admin_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    """Return recent platform resource & probe alerts (admin only)."""
+    res = await db.execute(select(AlertEvent).order_by(AlertEvent.created_at.desc()).limit(50))
+    alerts = [
+        {
+            "id": str(a.id),
+            "target_id": a.target_id,
+            "resource": a.resource,
+            "severity": a.severity,
+            "message": a.message,
+            "current_value": a.current_value,
+            "limit_value": a.limit_value,
+            "acknowledged": a.acknowledged,
+            "created_at": a.created_at.isoformat() if a.created_at else None,
+        }
+        for a in res.scalars().all()
+    ]
+    return {"alerts": alerts}
 

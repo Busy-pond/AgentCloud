@@ -44,12 +44,14 @@ try:
     from apps.backend.routers.project_routes import router as project_router
     from apps.backend.routers.repository_routes import router as repository_router
     from apps.backend.routers.user_routes import router as user_router
+    from apps.backend.routers.webhook_routes import router as webhook_router
 except ImportError:
     from routers.admin_routes import router as admin_router
     from routers.auth_routes import router as auth_router
     from routers.project_routes import router as project_router
     from routers.repository_routes import router as repository_router
     from routers.user_routes import router as user_router
+    from routers.webhook_routes import router as webhook_router
 
 from remediation_routes import router as remediation_router
 
@@ -88,6 +90,7 @@ app.include_router(user_router)
 app.include_router(project_router)
 app.include_router(repository_router)
 app.include_router(remediation_router)
+app.include_router(webhook_router)
 
 
 @app.on_event("startup")

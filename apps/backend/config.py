@@ -48,6 +48,7 @@ class Settings:
     GITHUB_PRIVATE_KEY_PATH = os.getenv("GITHUB_PRIVATE_KEY_PATH")
     GITHUB_CLIENT_ID = os.getenv("GITHUB_CLIENT_ID")  # enables OAuth-during-install verification
     GITHUB_CLIENT_SECRET = os.getenv("GITHUB_CLIENT_SECRET")
+    GITHUB_WEBHOOK_SECRET = os.getenv("GITHUB_WEBHOOK_SECRET", "")
     GITHUB_API_URL = os.getenv("GITHUB_API_URL", "https://api.github.com")
     GITHUB_WEB_URL = os.getenv("GITHUB_WEB_URL", "https://github.com")
     GITHUB_API_VERSION = os.getenv("GITHUB_API_VERSION", "2022-11-28")
@@ -128,6 +129,13 @@ class Settings:
     # In production a missing key is an error, never a silent dry-run.
     REQUIRE_GEMINI = _bool("REQUIRE_GEMINI", ENVIRONMENT == "production")
     ENABLE_OPEN_PR = _bool("ENABLE_OPEN_PR", False)
+
+    # Alerting & Notifications
+    ALERT_WEBHOOK_URL = os.getenv("ALERT_WEBHOOK_URL", "")
+    ALERT_EMAIL_TO = os.getenv("ALERT_EMAIL_TO", "")
+    SMTP_HOST = os.getenv("SMTP_HOST", "")
+    SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
+    SMTP_FROM = os.getenv("SMTP_FROM", "alerts@agentcloud.local")
 
     @property
     def is_production(self) -> bool:

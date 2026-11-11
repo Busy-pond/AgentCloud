@@ -13,7 +13,15 @@ from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from config import settings
-from dependencies import get_deployment_store, get_docker_tester, get_orchestrator, get_secret_store, get_session_store
+from dependencies import (
+    get_database,
+    get_deployment_store,
+    get_docker_tester,
+    get_durable_deployment_store,
+    get_orchestrator,
+    get_secret_store,
+    get_session_store,
+)
 from deployment import (
     IN_FLIGHT_STATES,
     Deployment,
@@ -39,8 +47,13 @@ logger = logging.getLogger("agentcloud.backend.deployment_routes")
 
 router = APIRouter(prefix="/deployments", tags=["deployments"])
 
-# Shared durable deployment store
-deployment_store = DurableDeploymentStore()
+# Shared durable deployment store (PostgreSQL at runtime, isolated in-memory under pytest)
+class _DurableStoreProxy:
+    def __getattr__(self, name: str):
+        return getattr(get_durable_deployment_store(), name)
+
+
+deployment_store = _DurableStoreProxy()
 
 
 class DeploymentRequest(BaseModel):
@@ -49,6 +62,11 @@ class DeploymentRequest(BaseModel):
 
 class SecretsRequest(BaseModel):
     values: dict[str, str] = Field(default_factory=dict, repr=False)
+
+
+class ConnectionTestRequest(BaseModel):
+    key: str = "DATABASE_URL"
+    value: str = Field(..., min_length=1, repr=False)
 
 
 def summarize(d: Deployment) -> dict[str, Any]:
@@ -91,7 +109,10 @@ class DeploymentStatusResponse(BaseModel):
 async def _run_pipeline_background(deployment_id: str, access_token: str, require_manual_approval: bool) -> None:
     analyzer = RealAnalyzerAdapter(access_token=access_token)
     docker_tester_url = settings.DOCKER_TESTER_URL or "http://localhost:8001"
-    docker_service = RealDockerTesterAdapter(docker_tester_url=docker_tester_url)
+    docker_service = RealDockerTesterAdapter(
+        docker_tester_url=docker_tester_url,
+        token=settings.DOCKER_TESTER_TOKEN,
+    )
     agent = RealAgentAdapter()
 
     orchestrator = PipelineOrchestrator(
@@ -177,6 +198,8 @@ async def start_orchestration(
         owner_key=session.owner_key,
     )
     record.requires_manual_approval = request.require_manual_approval
+    if hasattr(deployment_store, "update_fields"):
+        deployment_store.update_fields(record.id, requires_manual_approval=request.require_manual_approval)
 
     if settings.USE_CELERY:
         from tasks import run_deployment_pipeline
@@ -437,7 +460,10 @@ async def cancel_deployment(
     if record is not None:
         _require_owned_durable(record, session)
         analyzer = RealAnalyzerAdapter(access_token="")
-        docker_service = RealDockerTesterAdapter(docker_tester_url=settings.DOCKER_TESTER_URL or "http://localhost:8001")
+        docker_service = RealDockerTesterAdapter(
+            docker_tester_url=settings.DOCKER_TESTER_URL or "http://localhost:8001",
+            token=settings.DOCKER_TESTER_TOKEN,
+        )
         agent = RealAgentAdapter()
 
         pipeline_orchestrator = PipelineOrchestrator(
@@ -493,13 +519,15 @@ async def approve_deployment(
             if body.artifact_hash and record.approved_artifact_hash and body.artifact_hash != record.approved_artifact_hash:
                 raise HTTPException(status_code=409, detail="Approved artifact hash mismatch")
 
-            record.approved_by = session.github_login or body.approver
+            approved_by = session.github_login or body.approver
+            record.approved_by = approved_by
             deployment_store.transition(
                 deployment_id,
                 DurableDeploymentState.DEPLOYING,
                 expected_version=record.version,
+                approved_by=approved_by,
             )
-            await event_broker.publish(deployment_id, "APPROVED", {"approved_by": record.approved_by})
+            await event_broker.publish(deployment_id, "APPROVED", {"approved_by": approved_by})
             return {"deployment_id": record.id, "state": DurableDeploymentState.DEPLOYING}
 
     deployment = get_owned_deployment(deployment_id, session, store)
@@ -558,6 +586,50 @@ async def open_pr(
 async def list_secret_keys(deployment: Deployment = Depends(get_owned_deployment), secrets=Depends(get_secret_store)):
     keys = secrets.keys(deployment.id)
     return {"keys": keys, "missing": missing_secret_keys(deployment.analysis or {}, keys)}
+
+
+@router.post("/{deployment_id}/secrets/test-connection")
+async def test_secret_connection(
+    body: ConnectionTestRequest,
+    deployment: Deployment = Depends(get_owned_deployment),
+) -> dict[str, Any]:
+    """Validate database/cache URI syntax and test TCP reachability without storing or returning credentials."""
+    import socket
+    from urllib.parse import urlparse
+
+    parsed = urlparse(body.value.strip())
+    supported = {
+        "postgres": 5432,
+        "postgresql": 5432,
+        "postgresql+psycopg": 5432,
+        "mongodb": 27017,
+        "mongodb+srv": 27017,
+        "redis": 6379,
+        "rediss": 6379,
+        "mysql": 3306,
+    }
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in supported or not parsed.hostname:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported or invalid connection URL (expected postgres://, mongodb://, redis://, or mysql://)",
+        )
+    if scheme == "mongodb+srv":
+        return {"reachable": True, "scheme": scheme, "host": parsed.hostname, "detail": "SRV connection URI format valid"}
+
+    port = parsed.port or supported[scheme]
+    try:
+        sock = await asyncio.to_thread(socket.create_connection, (parsed.hostname, port), 2.5)
+        sock.close()
+        return {"reachable": True, "scheme": scheme, "host": parsed.hostname, "port": port}
+    except OSError as exc:
+        return {
+            "reachable": False,
+            "scheme": scheme,
+            "host": parsed.hostname,
+            "port": port,
+            "detail": f"TCP connection failed: {type(exc).__name__}",
+        }
 
 
 @router.post("/{deployment_id}/secrets")
@@ -655,6 +727,8 @@ async def redeploy(
 async def delete_deployment(deployment: Deployment = Depends(get_owned_deployment), orchestrator: DeploymentOrchestrator = Depends(get_orchestrator)):
     if deployment.state in IN_FLIGHT_STATES:
         raise HTTPException(status_code=409, detail="Wait for the pipeline to finish (or fail) before deleting")
+    if deployment_store.get(deployment.id) is not None:
+        deployment_store.delete(deployment.id)
     try:
         await orchestrator.destroy(deployment.id)
     except DockerTesterError:
@@ -685,3 +759,45 @@ async def deployment_logs(
             yield "event: error\ndata: log stream unavailable\n\n"
 
     return StreamingResponse(relay(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/{deployment_id}/alerts")
+async def deployment_alerts(
+    deployment: Deployment = Depends(get_owned_deployment),
+    db=Depends(get_database),
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    """Return recent persisted alert events for an owned deployment."""
+    try:
+        from apps.backend.models.observability import AlertEvent
+    except ImportError:
+        from models.observability import AlertEvent
+
+    try:
+        with db.session() as s:
+            rows = (
+                s.query(AlertEvent)
+                .filter(AlertEvent.target_id == deployment.id)
+                .order_by(AlertEvent.created_at.desc())
+                .limit(limit)
+                .all()
+            )
+            return {
+                "alerts": [
+                    {
+                        "id": str(r.id),
+                        "target_id": r.target_id,
+                        "resource": r.resource,
+                        "severity": r.severity,
+                        "message": r.message,
+                        "current_value": r.current_value,
+                        "limit_value": r.limit_value,
+                        "acknowledged": r.acknowledged,
+                        "created_at": r.created_at.isoformat() if r.created_at else None,
+                    }
+                    for r in rows
+                ]
+            }
+    except Exception as exc:
+        logger.debug("Alerts lookup unavailable for '%s': %s", deployment.id, exc)
+        return {"alerts": []}

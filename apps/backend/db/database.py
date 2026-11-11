@@ -45,6 +45,14 @@ class Database:
 
         DbBase.metadata.create_all(self.engine)
 
+        try:
+            from apps.backend.models.observability import AlertEvent, LlmUsageLog, MetricSample
+        except ImportError:
+            from models.observability import AlertEvent, LlmUsageLog, MetricSample
+
+        for table in (MetricSample.__table__, LlmUsageLog.__table__, AlertEvent.__table__):
+            table.create(self.engine, checkfirst=True)
+
     def ping(self) -> None:
         with self.engine.connect() as conn:
             conn.execute(text("SELECT 1"))

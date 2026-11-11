@@ -98,6 +98,8 @@ class AgentCloudDeploymentServices:
             "deployment_id": deployment.id,
             "env": env,
         }
+        if deployment.owner_key:
+            payload["tenant_id"] = deployment.owner_key
         return await asyncio.to_thread(self.client.deploy, payload)
 
     async def cleanup(self, deployment: Deployment) -> None:

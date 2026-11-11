@@ -10,10 +10,12 @@ import {
   Rocket,
   CheckCircle2,
   ArrowRight,
+  Database,
 } from "lucide-react";
 import Navbar from "@/components/layout/Navbar";
 import ProjectWorkspaceHeader from "@/components/deployment/ProjectWorkspaceHeader";
 import SecretsTable, { SecretRow } from "@/components/settings/SecretsTable";
+import { apiRequest } from "@/lib/api/client";
 import { deploymentsApi } from "@/lib/api/deploymentsApi";
 import { projectsApi } from "@/lib/api/projectsApi";
 import { Project, DeploymentRecord } from "@/lib/api/types";
@@ -36,6 +38,9 @@ function ProjectSettingsContent() {
   const [saving, setSaving] = useState(false);
   const [deploying, setDeploying] = useState(false);
   const [successMsg, setSuccessMsg] = useState("");
+  const [dbUriInput, setDbUriInput] = useState("");
+  const [testingDb, setTestingDb] = useState(false);
+  const [dbProbeResult, setDbProbeResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const prevStateRef = useRef<string | null>(null);
 
   const loadData = async () => {
@@ -135,6 +140,7 @@ function ProjectSettingsContent() {
         // Ignore poll errors
       }
     }, 3500);
+
     return () => clearInterval(pollTimer);
   }, [id, router]);
 
@@ -197,6 +203,40 @@ function ProjectSettingsContent() {
     }
   };
 
+  const missingDbSecret = secretsList.find(
+    (s) =>
+      s.value.startsWith("Not configured") &&
+      /^(DATABASE_URL|MONGO.*URI|POSTGRES.*URL|REDIS_URL)$/i.test(s.key)
+  );
+
+  const handleTestDbConnection = async () => {
+    if (!missingDbSecret || !dbUriInput.trim()) return;
+    setTestingDb(true);
+    setDbProbeResult(null);
+    try {
+      const res = await apiRequest<{ reachable: boolean; host?: string; port?: number; detail?: string }>(
+        `/deployments/${id}/secrets/test-connection`,
+        {
+          method: "POST",
+          body: JSON.stringify({ key: missingDbSecret.key, value: dbUriInput.trim() }),
+        }
+      );
+      setDbProbeResult({
+        ok: res.reachable,
+        msg: res.reachable
+          ? `Connected to ${res.host}${res.port ? `:${res.port}` : ""}`
+          : res.detail || "Host unreachable",
+      });
+    } catch (err) {
+      setDbProbeResult({
+        ok: false,
+        msg: err instanceof Error ? err.message : "Invalid connection URL",
+      });
+    } finally {
+      setTestingDb(false);
+    }
+  };
+
   return (
     <main className="min-h-screen bg-[#09090b] text-zinc-100">
       <Navbar />
@@ -252,6 +292,56 @@ function ProjectSettingsContent() {
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
+
+          {/* Guided Bring-Your-Own Database Onboarding Banner */}
+          {missingDbSecret && (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/[0.06] p-4 space-y-3">
+              <div className="flex items-start gap-2.5">
+                <Database className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <div>
+                  <h3 className="text-xs font-semibold text-zinc-100">
+                    Database Connection Required (<code className="font-mono text-amber-300">{missingDbSecret.key}</code>)
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-zinc-400">
+                    The repository scanner detected a missing external database URL. Test reachability and save it securely to unblock deployment.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="password"
+                  value={dbUriInput}
+                  onChange={(e) => setDbUriInput(e.target.value)}
+                  placeholder="postgresql://user:pass@host:5432/dbname or mongodb+srv://..."
+                  className="h-9 min-w-[260px] flex-1 rounded-md border border-zinc-800 bg-[#09090b] px-3 font-mono text-xs text-zinc-100 placeholder-zinc-600 focus:border-amber-500/60 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={testingDb || !dbUriInput.trim()}
+                  onClick={handleTestDbConnection}
+                  className="h-9 rounded-md border border-zinc-700 bg-zinc-900 px-3 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-50"
+                >
+                  {testingDb ? "Probing..." : "Test Connection"}
+                </button>
+                <button
+                  type="button"
+                  disabled={!dbUriInput.trim()}
+                  onClick={async () => {
+                    await handleSaveSecrets({ [missingDbSecret.key]: dbUriInput.trim() });
+                    setDbUriInput("");
+                  }}
+                  className="h-9 rounded-md bg-amber-400 px-3 text-xs font-semibold text-zinc-950 hover:bg-amber-300 disabled:opacity-50"
+                >
+                  Save & Resume
+                </button>
+              </div>
+              {dbProbeResult && (
+                <p className={`text-[11px] font-mono ${dbProbeResult.ok ? "text-emerald-400" : "text-red-400"}`}>
+                  {dbProbeResult.msg}
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Secrets Vault Table */}
           <SecretsTable initialSecrets={secretsList} onSaveSecrets={handleSaveSecrets} />

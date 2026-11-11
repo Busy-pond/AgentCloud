@@ -45,6 +45,20 @@ class Deployment(Base):
         nullable=True,
         index=True,
     )
+    owner_key: Mapped[str] = mapped_column(
+        String(100),
+        nullable=False,
+        default="",
+        index=True,
+    )
+    slug: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+    )
+    url: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+    )
     repository_info: Mapped[dict[str, Any]] = mapped_column(
         JSON,
         nullable=False,
@@ -100,6 +114,10 @@ class Deployment(Base):
     )
     approved_by: Mapped[str | None] = mapped_column(
         String(100),
+        nullable=True,
+    )
+    approval_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
         nullable=True,
     )
     created_at: Mapped[datetime] = mapped_column(

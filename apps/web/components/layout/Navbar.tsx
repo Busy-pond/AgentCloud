@@ -6,7 +6,6 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   Search,
   ChevronRight,
-  Terminal,
   FolderGit2,
   ShieldCheck,
   Plus,
@@ -21,7 +20,8 @@ import {
 const navItems = [
   { label: "Projects", href: "/projects" },
   { label: "Admin", href: "/admin" },
-  { label: "Docs", href: "/about" },
+  { label: "Docs", href: "/docs" },
+  { label: "Status", href: "/status" },
 ];
 
 const quickJumpCommands = [
@@ -29,7 +29,10 @@ const quickJumpCommands = [
   { label: "Interactive Services Architecture Map", href: "/services", category: "Platform", icon: ShieldCheck },
   { label: "Deploy New Repository", href: "/projects/new", category: "Actions", icon: Plus },
   { label: "System & Platform Admin", href: "/admin", category: "Platform", icon: Activity },
-  { label: "Architecture & Documentation", href: "/about", category: "Platform", icon: BookOpen },
+  { label: "Developer Documentation", href: "/docs", category: "Docs", icon: BookOpen },
+  { label: "Platform Health & Status", href: "/status", category: "Platform", icon: Activity },
+  { label: "About AgentCloud", href: "/about", category: "Platform", icon: BookOpen },
+  { label: "Privacy & Legal", href: "/legal", category: "Platform", icon: ShieldCheck },
   { label: "Account Sign In", href: "/login", category: "Account", icon: User },
 ];
 

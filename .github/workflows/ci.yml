@@ -58,6 +58,9 @@ jobs:
       - name: Frontend unit tests
         working-directory: apps/web
         run: npm test -- --run
+      - name: Next.js production build
+        working-directory: apps/web
+        run: npm run build
 
 
   build-images:

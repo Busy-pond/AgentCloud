@@ -33,12 +33,21 @@ type SandboxRecord = {
   state: string;
 };
 
+type LlmUsageRow = {
+  model: string;
+  calls: number;
+  promptTokens: string;
+  completionTokens: string;
+  cost: string;
+};
+
 export default function AdminDashboardPage() {
   const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
-  const [activeTab, setActiveTab] = useState<"Observability" | "Sandboxes" | "Users">("Observability");
+  const [activeTab, setActiveTab] = useState<"Observability" | "Sandboxes" | "Users" | "LLM">("Observability");
   const [search, setSearch] = useState("");
   const [users, setUsers] = useState<UserRecord[]>([]);
   const [sandboxes, setSandboxes] = useState<SandboxRecord[]>([]);
+  const [llmUsage, setLlmUsage] = useState<LlmUsageRow[]>([]);
   const [loadingData, setLoadingData] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -55,17 +64,24 @@ export default function AdminDashboardPage() {
 
   useEffect(() => {
     if (!isAdmin) return;
-    setLoadingData(true);
-    setActionError(null);
-    Promise.all([
-      apiRequest<{ users: UserRecord[] }>("/api/admin/users").catch(() => ({ users: [] })),
-      apiRequest<{ sandboxes: SandboxRecord[] }>("/api/admin/sandboxes").catch(() => ({ sandboxes: [] })),
-    ])
-      .then(([usersRes, sandboxesRes]) => {
-        setUsers(usersRes.users || []);
-        setSandboxes(sandboxesRes.sandboxes || []);
-      })
-      .finally(() => setLoadingData(false));
+    let active = true;
+    (async () => {
+      setLoadingData(true);
+      setActionError(null);
+      const [usersRes, sandboxesRes, llmRes] = await Promise.all([
+        apiRequest<{ users: UserRecord[] }>("/api/admin/users").catch(() => ({ users: [] })),
+        apiRequest<{ sandboxes: SandboxRecord[] }>("/api/admin/sandboxes").catch(() => ({ sandboxes: [] })),
+        apiRequest<{ usage: LlmUsageRow[] }>("/api/admin/llm-usage").catch(() => ({ usage: [] })),
+      ]);
+      if (!active) return;
+      setUsers(usersRes.users || []);
+      setSandboxes(sandboxesRes.sandboxes || []);
+      setLlmUsage(llmRes.usage || []);
+      setLoadingData(false);
+    })();
+    return () => {
+      active = false;
+    };
   }, [isAdmin]);
 
   const filteredUsers = users.filter((u) =>
@@ -180,7 +196,7 @@ export default function AdminDashboardPage() {
         {/* Sub-Tabs */}
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-3">
           <div className="flex items-center gap-1 rounded-md border border-zinc-800 bg-[#121215] p-0.5">
-            {(["Observability", "Sandboxes", "Users"] as const).map((tab) => (
+            {(["Observability", "Sandboxes", "Users", "LLM"] as const).map((tab) => (
               <button
                 key={tab}
                 type="button"
@@ -195,7 +211,9 @@ export default function AdminDashboardPage() {
                   ? "Live Infrastructure & Observability"
                   : tab === "Sandboxes"
                   ? `Active Containers (${sandboxes.length})`
-                  : `Registered Users (${users.length})`}
+                  : tab === "Users"
+                  ? `Registered Users (${users.length})`
+                  : "LLM Token Telemetry"}
               </button>
             ))}
           </div>
@@ -328,6 +346,41 @@ export default function AdminDashboardPage() {
                             {user.is_active ? "Deactivate" : "Activate"}
                           </button>
                         </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {activeTab === "LLM" && (
+            <div className="overflow-x-auto rounded-lg border border-zinc-800 bg-[#121215]">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-zinc-800 bg-[#0c0c0e] text-[11px] uppercase text-zinc-400 font-mono">
+                    <th className="px-4 py-2.5">Model Provider</th>
+                    <th className="px-4 py-2.5">Remediation Calls</th>
+                    <th className="px-4 py-2.5">Prompt Tokens</th>
+                    <th className="px-4 py-2.5">Completion Tokens</th>
+                    <th className="px-4 py-2.5">Est. Cost</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-800/80 font-mono">
+                  {llmUsage.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-6 text-center text-zinc-500">
+                        {loadingData ? "Loading LLM telemetry..." : "No LLM remediation calls recorded yet."}
+                      </td>
+                    </tr>
+                  ) : (
+                    llmUsage.map((row) => (
+                      <tr key={row.model} className="hover:bg-[#18181b] transition-colors">
+                        <td className="px-4 py-3 text-zinc-100 font-semibold">{row.model}</td>
+                        <td className="px-4 py-3 text-zinc-300">{row.calls}</td>
+                        <td className="px-4 py-3 text-zinc-400">{row.promptTokens}</td>
+                        <td className="px-4 py-3 text-zinc-400">{row.completionTokens}</td>
+                        <td className="px-4 py-3 text-emerald-400 font-semibold">{row.cost}</td>
                       </tr>
                     ))
                   )}

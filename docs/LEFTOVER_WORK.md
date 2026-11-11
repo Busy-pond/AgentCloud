@@ -4,30 +4,23 @@ This document provides an exhaustive, actionable inventory of all pending, incom
 
 ---
 
-## 0. Status update, 2026-11-11
+## 0. Status update, 2026-11-12 (Phases 1–4 Completed)
 
-**Done since the last revision**
-- Live container inspection and HTTP health probing (`live_container_inspector.py`).
-- Project workspace opens on observability when deployed; pipeline and AST scan collapsed.
-- Live confirmation page and settings-to-confirmation routing.
-- Scanner-driven stack cards (no hardcoded frameworks).
-- Platform telemetry wired through the backend (`/observability/*`), documented in `features/observability.md`.
-- Web typecheck clean; 66 frontend tests pass.
+**Completed across Security Hardening & Phases 1–4**
+- Enforced bearer session & `owner_key` / `admin` RBAC across `/deployments/*`, `/sandboxes/*`, `/remediate/*`, `/observability/*`, and `/api/admin/*`.
+- Consolidated `DurableDeploymentStore` onto PostgreSQL (`alembic/versions/004_unify_deployment_store.py`, `deployment_db_store.py`), removed `/tmp/*.pkl` persistence, and added distributed Redis locks in `tasks.py`.
+- Decoupled live container telemetry via authenticated `docker-tester` `/apps/{target_id}/*` endpoints (`app_inspector.py`, `DockerTesterClient`, fixed bearer header in `RealDockerTesterAdapter`).
+- Added per-tenant isolated Docker networks (`agentcloud-tenant-*`), `restricted_egress` allowlist/proxy policy, HMAC-SHA256 `POST /github/webhook` auto-deploy, and multi-turn `RealAgentAdapter` remediation wiring with failure context.
+- Added PostgreSQL telemetry tables (`005_telemetry_and_llm_usage`), webhook/SMTP alerting with 60s cooldown (`services/alerting.py`), `GET /deployments/{id}/alerts`, `GET /api/admin/llm-usage` + `/api/admin/alerts`, and `POST /deployments/{id}/secrets/test-connection` with guided UI onboarding.
+- Expanded repo-scanner detection to Go (`go.mod`), Rust (`Cargo.toml`), and Java (`pom.xml` / `build.gradle`), implemented zero-downtime blue/green container swap with rollback (`AppDeployer.deploy`), published `/docs`, `/status`, and `/legal`, and added Next.js production build checks to `.github/workflows/ci.yml`.
+- Verified **120** backend tests, **60** repo-scanner tests, **158** docker-tester unit tests, **20** security tests, **66** web tests, **0** TypeScript errors, and a clean 27-route `next build`.
 
-**New or re-prioritised items**
+**Remaining commercial & operational items**
 
 | # | Item | Priority |
 | --- | --- | :---: |
-| 1 | Require bearer sessions on `/deployments/*` (read routes, `/stream`, `/status`, approve, cancel) and scope to owner. Fixes 3 failing auth tests | **P0** |
-| 2 | Add a server-side admin role; enforce it on `/observability/*` and `/admin`. Replace the client-side check in `/metrics` | **P0** |
-| 3 | Remove the default `JWT_SECRET_KEY`; require it and `SECRETS_ENCRYPTION_KEY` at start-up. Rotate secrets found in `.env` files and the `.pem` in the repo root; remove the docker-tester token fallback in `run.sh` | **P0** |
-| 4 | Fix the 10 failing backend tests and 2 docker-tester tests (Traefik feed); run full pytest and `tsc --noEmit` in CI | **P0** |
-| 5 | Unify the in-memory durable store and Postgres store | **P0** |
-| 6 | Alert delivery (email/Slack) from the warning engine; persistent metric history | P1 |
-| 7 | Replace sample data on `/admin` (users, sandboxes, LLM usage) | P1 |
-| 8 | Managed database / bring-your-own URL flow for DB-blocked repos | P1 |
-| 9 | GitHub webhook receiver for auto-deploy | P1 |
-| 10 | End-user documentation, status page, terms and privacy, plans and quotas | P2 |
+| 1 | Rotate historically exposed credentials (`GEMINI_API_KEY`, `GROQ_API_KEY`, `.pem`) externally before public release | **Ops** |
+| 2 | Multi-org team workspaces, Stripe plans/billing/invoices, and automated custom domain CNAME verification | P2 |
 
 ---
 
@@ -352,24 +345,24 @@ gantt
     Root docker-compose.yml & CI/CD Actions       :2026-11-26, 4d
 ```
 
-### Sprint 1: Core Pipeline & Autonomous Remediation Closure (Days 1–10)
-- [ ] Connect `PipelineOrchestrator` to `RealAgentAdapter` and `RealDockerTesterAdapter`.
-- [ ] Test multi-turn remediation loop (handling partial fixes and max attempt budgets).
-- [ ] Implement automated branch & Pull Request creation from remediation git diffs.
-- [ ] Complete Steps 13–18 of `PHASE2_REMEDIATION_PLAN.md`.
+### Sprint 1: Core Pipeline & Autonomous Remediation Closure (Done)
+- [x] Connect `PipelineOrchestrator` to `RealAgentAdapter` and `RealDockerTesterAdapter`.
+- [x] Test multi-turn remediation loop (handling partial fixes, failure context, and max attempt budgets).
+- [x] Implement automated branch & Pull Request creation from remediation git diffs.
+- [x] Complete Steps 13–18 of `PHASE2_REMEDIATION_PLAN.md`.
 
-### Sprint 2: Durable Database Persistence & Webhooks (Days 11–20)
-- [ ] Create SQLAlchemy models for `DeploymentRecord`, `RemediationHistory`, and `DeploymentEvent`.
-- [ ] Run Alembic migrations for deployment tracking tables.
-- [ ] Implement `PostgresDeploymentStore` with SQL OCC version updates.
-- [ ] Implement `POST /github/webhook` with HMAC SHA-256 signature verification.
+### Sprint 2: Durable Database Persistence & Webhooks (Done)
+- [x] Create SQLAlchemy models & unified store (`SqlDurableDeploymentStore`, `MetricSample`, `LlmUsageLog`, `AlertEvent`).
+- [x] Run Alembic migrations (`004_unify_deployment_store`, `005_telemetry_and_llm_usage`).
+- [x] Implement `PostgresDeploymentStore` & `SqlDurableDeploymentStore` with SQL OCC version updates.
+- [x] Implement `POST /github/webhook` with HMAC SHA-256 signature verification.
 
-### Sprint 3: Next.js Frontend Live Integration (Days 21–30)
-- [ ] Replace `localStorage` with typed REST client communicating with FastAPI.
-- [ ] Implement `useDeploymentStream` SSE hook in `ProjectOverviewClient.tsx`.
-- [ ] Add ANSI terminal viewer and visual git diff component.
-- [ ] Build manual gate sign-off modal (`POST /deployments/{id}/approve`).
-- [ ] Build `/login` and `/register` views with JWT cookie management and middleware route protection.
+### Sprint 3: Next.js Frontend Live Integration (Done)
+- [x] Replace `localStorage` with typed REST client communicating with FastAPI.
+- [x] Implement `useDeploymentStream` SSE hook in `ProjectOverviewClient.tsx`.
+- [x] Add ANSI terminal viewer and visual git diff component.
+- [x] Build manual gate sign-off modal (`POST /deployments/{id}/approve`).
+- [x] Build `/login`, `/signup`, `/admin`, `/docs`, `/status`, `/legal`, and BYO database URI probing in settings.
 
 ### Sprint 4: Sandbox Hardening, DevOps & CI/CD (Days 31–40)
 - [ ] Pre-bake git and essential tooling into `agentcloud-analyzer-sandbox` base image.

@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from app_inspector import AppInspector
 from app_runtime import AppDeployer, AppTester, reconcile_orphans
 from auth import require_service_token
 from builder import BuildRequestError, ImageBuilder
@@ -75,6 +76,7 @@ class DeployRequest(BaseModel):
     port: int = Field(..., ge=1, le=65535)
     deployment_id: str = ""
     env: dict[str, str] = Field(default_factory=dict, repr=False)
+    tenant_id: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -139,6 +141,7 @@ def create_app(
     app.state.builder = ImageBuilder(client_provider, settings, manager.get_observability_store())
     app.state.tester = AppTester(client_provider, settings)
     app.state.deployer = AppDeployer(client_provider, settings)
+    app.state.inspector = AppInspector(client_provider)
     app.state.server_observability = server_obs
     app.state.client_provider = client_provider
 
@@ -274,7 +277,12 @@ def _build_router() -> APIRouter:
     def run_deploy(body: DeployRequest, request: Request) -> dict[str, Any]:
         try:
             return request.app.state.deployer.deploy(
-                slug=body.slug, image=body.image, port=body.port, env=body.env, deployment_id=body.deployment_id
+                slug=body.slug,
+                image=body.image,
+                port=body.port,
+                env=body.env,
+                deployment_id=body.deployment_id,
+                tenant_id=body.tenant_id,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
@@ -311,6 +319,52 @@ def _build_router() -> APIRouter:
                     yield f"data: {line}\n\n"
 
         return StreamingResponse(_sse(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+    @router.get("/apps/{target_id}/inspect")
+    def inspect_app(
+        target_id: str,
+        request: Request,
+        repo_name: str | None = Query(default=None),
+        public_url: str = Query(default=""),
+    ) -> dict[str, Any]:
+        result = request.app.state.inspector.inspect(target_id, repo_name=repo_name, public_url=public_url)
+        if result is None:
+            raise HTTPException(status_code=404, detail=f"App container for '{target_id}' not found")
+        return result
+
+    @router.get("/apps/{target_id}/metrics")
+    def app_metrics(
+        target_id: str,
+        request: Request,
+        repo_name: str | None = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
+    ) -> dict[str, Any]:
+        history = request.app.state.inspector.metrics_history(target_id, repo_name=repo_name, limit=limit)
+        if history is None:
+            raise HTTPException(status_code=404, detail=f"App container for '{target_id}' not running")
+        return {"history": history}
+
+    @router.get("/apps/{target_id}/processes")
+    def app_processes(
+        target_id: str,
+        request: Request,
+        repo_name: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        procs = request.app.state.inspector.processes(target_id, repo_name=repo_name)
+        if procs is None:
+            raise HTTPException(status_code=404, detail=f"App container for '{target_id}' not running")
+        return {"processes": procs}
+
+    @router.get("/apps/{target_id}/security")
+    def app_security(
+        target_id: str,
+        request: Request,
+        repo_name: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        controls = request.app.state.inspector.security_controls(target_id, repo_name=repo_name)
+        if controls is None:
+            raise HTTPException(status_code=404, detail=f"App container for '{target_id}' not found")
+        return {"controls": controls}
 
     # -- Server & Multi-Component Deployment Observability ------------------
 
