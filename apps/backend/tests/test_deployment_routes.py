@@ -11,7 +11,7 @@ Integration tests for the Member 4 deployment API endpoints:
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from starlette.testclient import TestClient
 
 backend_dir = Path(__file__).resolve().parents[1]
@@ -41,9 +41,15 @@ class DeploymentRoutesTests(unittest.TestCase):
         mock_tester.base_url = "http://docker-tester:9999"
         app.dependency_overrides[get_session_store] = lambda: self.sessions
         app.dependency_overrides[get_docker_tester] = lambda: mock_tester
+        self._celery_delay_patch = patch("tasks.run_deployment_pipeline.delay", return_value=MagicMock(id="test-task"))
+        self._bg_patch = patch("deployment_routes._run_pipeline_background")
+        self._celery_delay_patch.start()
+        self._bg_patch.start()
         self.client = TestClient(app)
 
     def tearDown(self):
+        self._bg_patch.stop()
+        self._celery_delay_patch.stop()
         app.dependency_overrides.clear()
 
     def test_start_orchestration_endpoint(self):
