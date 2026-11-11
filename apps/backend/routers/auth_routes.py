@@ -145,7 +145,10 @@ async def login(
             detail="User account is inactive",
         )
 
-    access_token = create_access_token(subject=str(user.id))
+    access_token = create_access_token(
+        subject=str(user.id),
+        extra_claims={"role": user.role},
+    )
     return TokenResponse(access_token=access_token, token_type="bearer")
 
 

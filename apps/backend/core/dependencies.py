@@ -74,6 +74,18 @@ async def get_current_user(
     return user
 
 
+async def require_admin_user(
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> User:
+    """Require an active administrator (superuser) account."""
+    if not current_user.is_superuser:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin access required",
+        )
+    return current_user
+
+
 oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
 
 

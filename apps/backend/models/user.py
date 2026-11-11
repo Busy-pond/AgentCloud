@@ -48,6 +48,10 @@ class User(Base):
         default=False,
         nullable=False,
     )
+
+    @property
+    def role(self) -> str:
+        return "admin" if self.is_superuser else "user"
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),

@@ -34,8 +34,22 @@ def _init_logging(**_):
 
 
 @celery_app.task(bind=True, name="run_deployment_pipeline")
-def run_deployment_pipeline(self, deployment_id: str):
+def run_deployment_pipeline(
+    self,
+    deployment_id: str,
+    repository: dict | None = None,
+    access_token: str | None = None,
+    target_revision: str | None = None,
+    require_manual_approval: bool = False,
+):
     """Advance one deployment through the pipeline (resumes after approval/secrets)."""
+    if repository is not None:
+        from deployment_routes import _run_pipeline_background
+
+        logger.info("orchestrator pipeline start", extra={"deployment_id": deployment_id})
+        asyncio.run(_run_pipeline_background(deployment_id, access_token or "", require_manual_approval))
+        return {"status": "completed", "deployment_id": deployment_id}
+
     from dependencies import build_orchestrator
 
     logger.info("pipeline start", extra={"deployment_id": deployment_id})

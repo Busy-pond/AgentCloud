@@ -382,3 +382,45 @@ def test_unexpected_errors_return_generic_message(api, monkeypatch):
     assert resp.status_code == 500
     assert "hunter2" not in resp.text
     assert resp.json()["detail"] == "Internal server error"
+
+
+@pytest.mark.parametrize("method,path", [
+    ("get", "/observability/server"),
+    ("get", "/observability/components/backend/processes"),
+    ("get", "/deployments/x/status"),
+    ("get", "/deployments/x/stream"),
+    ("post", "/deployments/x/cancel"),
+    ("post", "/deployments/x/approve"),
+    ("post", "/deployments/orchestrate"),
+    ("get", "/sandboxes/x/metrics"),
+    ("get", "/sandboxes/ctr-abc/logs"),
+])
+def test_protected_routes_reject_unauthenticated_callers(api, method, path):
+    kwargs = {"json": {"repository": {"name": "r"}, "access_token": "t"}} if path.endswith("/orchestrate") else {}
+    assert getattr(api.client, method)(path, **kwargs).status_code == 401
+
+
+def test_observability_routes_require_admin_role(api):
+    user_headers = login(api, user_id=2001)
+    assert api.client.get("/observability/server", headers=user_headers).status_code == 403
+    assert api.client.get("/observability/components/backend/processes", headers=user_headers).status_code == 403
+
+    # Grant admin role on session and mock docker-tester responses
+    code, rec = api.sessions.create(7, 2002, "admin")
+    admin_token, session_rec = api.sessions.redeem_login_code(code)
+    session_rec.role = "admin"
+    api.sessions.get = lambda t: session_rec if t == admin_token else None
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+    api.tester.server_metrics.return_value = {"host": {"cpu_percent": 5.0}, "components": []}
+    api.tester.component_processes.return_value = {"processes": []}
+
+    assert api.client.get("/observability/server", headers=admin_headers).status_code == 200
+    assert api.client.get("/observability/components/backend/processes", headers=admin_headers).status_code == 200
+
+
+def test_production_secrets_validation_fails_without_keys(monkeypatch):
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(settings, "JWT_SECRET_KEY", "")
+    monkeypatch.setattr(settings, "SECRETS_ENCRYPTION_KEY", "")
+    with pytest.raises(RuntimeError, match="Missing required production secrets"):
+        settings.validate_production_secrets()

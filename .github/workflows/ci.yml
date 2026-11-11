@@ -40,6 +40,25 @@ jobs:
           docker compose --env-file ci.env -f docker-compose.yml config -q
           docker compose --env-file ci.env -f docker-compose.prod.yml config -q
 
+  web-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install web dependencies
+        working-directory: apps/web
+        run: npm ci
+      - name: TypeScript check
+        working-directory: apps/web
+        run: npx tsc --noEmit
+      - name: Frontend unit tests
+        working-directory: apps/web
+        run: npm test -- --run
+
 
   build-images:
     runs-on: ubuntu-latest

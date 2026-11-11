@@ -87,17 +87,37 @@ export const authApi = {
 
   getMe: async (): Promise<UserResponse | null> => {
     try {
-      return await apiRequest<UserResponse>("/api/auth/me");
+      const user = await apiRequest<UserResponse>("/api/auth/me");
+      if (typeof window !== "undefined" && user) {
+        localStorage.setItem(USER_KEY, JSON.stringify(user));
+      }
+      return user;
     } catch {
-      if (typeof window !== "undefined") {
-        const cached = localStorage.getItem(USER_KEY);
-        if (cached) {
-          try {
-            return JSON.parse(cached);
-          } catch {
-            return null;
+      try {
+        const gh = await apiRequest<{
+          github_login?: string;
+          installation_id?: number;
+          role?: string;
+        }>("/auth/me");
+        if (gh) {
+          const normalized: UserResponse = {
+            id: String(gh.installation_id ?? "github-session"),
+            email: "",
+            username: gh.github_login || "github-user",
+            is_active: true,
+            role: gh.role || "user",
+            created_at: "",
+          };
+          if (typeof window !== "undefined") {
+            localStorage.setItem(USER_KEY, JSON.stringify(normalized));
           }
+          return normalized;
         }
+      } catch {
+        // Neither JWT nor GitHub App session is valid
+      }
+      if (typeof window !== "undefined") {
+        localStorage.removeItem(USER_KEY);
       }
       return null;
     }

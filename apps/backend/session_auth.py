@@ -1,59 +1,159 @@
-"""Bearer-session authentication and resource ownership checks."""
+"""Bearer-session authentication, JWT fallback verification, role checks, and resource ownership."""
 
 from __future__ import annotations
 
-from fastapi import Depends, Header, HTTPException
+import uuid
+from fastapi import Depends, Header, HTTPException, Request
 
-from dependencies import get_deployment_store, get_session_store
+from dependencies import get_database, get_deployment_store, get_session_store
 from deployment import Deployment
 from stores import SessionRecord
+
+COOKIE_NAME = "agentcloud_session_token"
 
 
 def bearer_token(authorization: str = Header(default="")) -> str:
     scheme, _, token = authorization.partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
-        raise HTTPException(status_code=401, detail="Missing bearer session token", headers={"WWW-Authenticate": "Bearer"})
+        raise HTTPException(
+            status_code=401,
+            detail="Missing bearer session token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     return token.strip()
 
 
-def get_current_session(token: str = Depends(bearer_token), sessions=Depends(get_session_store)) -> SessionRecord:
+def _resolve_jwt_session(token: str) -> SessionRecord | None:
+    """Resolve a JWT issued by /api/auth/login into a SessionRecord backed by the users table."""
+    try:
+        from core.security import decode_access_token
+        payload = decode_access_token(token)
+    except Exception:
+        return None
+
+    if not payload or not payload.get("sub"):
+        return None
+
+    try:
+        user_id = uuid.UUID(str(payload["sub"]))
+    except (ValueError, TypeError):
+        return None
+
+    try:
+        from models.user import User
+        from models.github_connection import GitHubConnection
+        from sqlalchemy import select
+
+        db = get_database()
+        with db.session() as s:
+            user = s.execute(select(User).where(User.id == user_id)).scalar_one_or_none()
+            if user is None or not user.is_active:
+                return None
+            conn = s.execute(
+                select(GitHubConnection)
+                .where(GitHubConnection.user_id == user.id, GitHubConnection.is_active.is_(True))
+                .order_by(GitHubConnection.created_at.desc())
+            ).scalar_one_or_none()
+            inst_id = int(conn.installation_id) if conn and getattr(conn, "installation_id", None) else 0
+            role = "admin" if user.is_superuser else "user"
+            return SessionRecord(
+                id=str(user.id),
+                installation_id=inst_id,
+                github_login=user.username,
+                owner_key_override=f"user:{user.id}",
+                role=role,
+            )
+    except Exception:
+        return None
+
+
+def _resolve_session_from_token(token: str, sessions) -> SessionRecord | None:
     session = sessions.get(token)
+    if session is not None:
+        return session
+    return _resolve_jwt_session(token)
+
+
+def get_current_session(
+    token: str = Depends(bearer_token),
+    sessions=Depends(get_session_store),
+) -> SessionRecord:
+    session = _resolve_session_from_token(token, sessions)
     if session is None:
-        raise HTTPException(status_code=401, detail="Invalid or expired session", headers={"WWW-Authenticate": "Bearer"})
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired session",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     return session
 
 
-def get_optional_session(
+def get_stream_session(
+    request: Request,
     authorization: str = Header(default=""),
     sessions=Depends(get_session_store),
-) -> SessionRecord | None:
-    if not authorization:
-        return None
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token.strip():
-        return None
-    return sessions.get(token.strip())
+) -> SessionRecord:
+    """Authenticate SSE stream via Bearer header OR HttpOnly/JS session cookie (never query param)."""
+    token = ""
+    if authorization:
+        scheme, _, raw = authorization.partition(" ")
+        if scheme.lower() == "bearer" and raw.strip():
+            token = raw.strip()
+    if not token:
+        token = (request.cookies.get(COOKIE_NAME) or "").strip()
+
+    if not token:
+        raise HTTPException(
+            status_code=401,
+            detail="Missing bearer session token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    session = _resolve_session_from_token(token, sessions)
+    if session is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired session",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return session
+
+
+def require_admin(
+    session: SessionRecord = Depends(get_current_session),
+) -> SessionRecord:
+    """Require an authenticated administrator session."""
+    if not session.is_admin:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return session
 
 
 def get_owned_deployment(
     deployment_id: str,
-    session: SessionRecord | None = Depends(get_optional_session),
+    session: SessionRecord = Depends(get_current_session),
     store=Depends(get_deployment_store),
 ) -> Deployment:
     # 1. Check DurableDeploymentStore (used by Member 4 orchestrator)
     try:
         from deployment_routes import deployment_store
         durable = deployment_store.get(deployment_id)
-        if durable:
+        if durable is not None:
+            if durable.owner_key != session.owner_key and not session.is_admin:
+                raise HTTPException(status_code=404, detail="Deployment not found")
             from deployment import DeploymentState
             repo_name = durable.repository.get("name") or durable.repository.get("full_name") or "app"
             raw_state = str(durable.state.value if hasattr(durable.state, "value") else durable.state)
-            mapped_state = DeploymentState.RUNNING if raw_state in ("RUNNING", "PASSED", "DEPLOYING") else DeploymentState.FAILED if raw_state in ("FAILED", "ERROR") else DeploymentState.SCANNING
+            mapped_state = (
+                DeploymentState.RUNNING
+                if raw_state in ("RUNNING", "PASSED", "DEPLOYING")
+                else DeploymentState.FAILED
+                if raw_state in ("FAILED", "ERROR")
+                else DeploymentState.SCANNING
+            )
             return Deployment(
                 id=durable.id,
                 repository=durable.repository,
-                owner_key=session.owner_key if session else "default-owner",
-                installation_id=getattr(session, "installation_id", None) if session else None,
+                owner_key=durable.owner_key or session.owner_key,
+                installation_id=getattr(session, "installation_id", None),
                 slug=f"{repo_name.lower().replace('/', '-')}-{durable.id[:6]}",
                 state=mapped_state,
                 created_at=durable.created_at,
@@ -62,16 +162,14 @@ def get_owned_deployment(
                 url=getattr(durable, "url", ""),
                 analysis=getattr(durable, "analysis", {}) or {},
             )
+    except HTTPException:
+        raise
     except Exception:
         pass
 
     # 2. Check SQL store
-    try:
-        deployment = store.get(deployment_id)
-        if deployment is not None:
-            if session is None or deployment.owner_key == session.owner_key:
-                return deployment
-    except Exception:
-        pass
+    deployment = store.get(deployment_id)
+    if deployment is not None and (deployment.owner_key == session.owner_key or session.is_admin):
+        return deployment
 
     raise HTTPException(status_code=404, detail="Deployment not found")

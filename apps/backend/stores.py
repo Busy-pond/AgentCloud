@@ -49,13 +49,21 @@ class SessionRecord:
     github_login: str | None = None
     created_at: datetime = field(default_factory=utcnow)
     expires_at: datetime = field(default_factory=utcnow)
+    owner_key_override: str | None = None
+    role: str = "user"
 
     @property
     def owner_key(self) -> str:
-        """Who owns resources created in this session: the GitHub user when verified via OAuth."""
+        """Who owns resources created in this session."""
+        if self.owner_key_override:
+            return self.owner_key_override
         if self.github_user_id is not None:
             return f"user:{self.github_user_id}"
         return f"installation:{self.installation_id}"
+
+    @property
+    def is_admin(self) -> bool:
+        return self.role.lower() == "admin"
 
 
 class SessionStore(Protocol):

@@ -89,7 +89,7 @@ export function useDeploymentStream(
     )}/deployments/${deploymentId}/stream`;
 
     try {
-      const es = new EventSource(streamUrl);
+      const es = new EventSource(streamUrl, { withCredentials: true });
       eventSourceRef.current = es;
 
       es.onopen = () => {

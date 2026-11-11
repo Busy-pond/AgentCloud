@@ -1,64 +1,147 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Activity,
-  Server,
-  Cpu,
-  Users,
-  FolderGit2,
+  ArrowLeft,
   Search,
-  ShieldCheck,
-  Terminal,
+  ShieldAlert,
 } from "lucide-react";
 import Navbar from "@/components/layout/Navbar";
 import StatusBadge from "@/components/ui/StatusBadge";
 import ServerObservabilityDashboard from "@/components/observability/ServerObservabilityDashboard";
+import { authApi } from "@/lib/api/authApi";
+import { apiRequest } from "@/lib/api/client";
 
 type UserRecord = {
-  id: number;
+  id: string;
   name: string;
   email: string;
   role: "Admin" | "Developer";
   projects: number;
+  is_active: boolean;
   status: "Active" | "Inactive";
 };
 
-const users: UserRecord[] = [
-  { id: 1, name: "Srishti Sinha", email: "srishti@example.com", role: "Admin", projects: 5, status: "Active" },
-  { id: 2, name: "Anushka Gahlowt", email: "anushka@example.com", role: "Developer", projects: 3, status: "Active" },
-  { id: 3, name: "Shaivi Pandey", email: "shaivi@example.com", role: "Developer", projects: 4, status: "Active" },
-  { id: 4, name: "Rinav Vaish", email: "rinav@example.com", role: "Developer", projects: 2, status: "Active" },
-  { id: 5, name: "Rohan Das", email: "rohan@example.com", role: "Developer", projects: 1, status: "Inactive" },
-];
-
-const activeSandboxes = [
-  { id: "sbx-89f1a2", project: "fastapi-gateway", cpu: "0.42 / 2.0 vCPU", memory: "312 / 2048 MB", uptime: "4m 12s", state: "RUNNING" },
-  { id: "sbx-41c9b0", project: "nextjs-commerce", cpu: "1.15 / 2.0 vCPU", memory: "840 / 2048 MB", uptime: "1m 08s", state: "TESTING" },
-  { id: "app-archnet-backend", project: "archnet-core", cpu: "0.12 / 2.0 vCPU", memory: "102 / 2048 MB", uptime: "7h 12m", state: "RUNNING" },
-  { id: "app-archnet-frontend", project: "archnet-web", cpu: "0.05 / 2.0 vCPU", memory: "60 / 2048 MB", uptime: "6h 45m", state: "RUNNING" },
-];
-
-const llmUsage = [
-  { model: "gemini-2.5-pro", calls: 42, promptTokens: "118,400", completionTokens: "24,910", cost: "$0.48" },
-  { model: "llama-3.3-70b-versatile (Groq)", calls: 19, promptTokens: "54,200", completionTokens: "11,300", cost: "$0.06" },
-];
+type SandboxRecord = {
+  id: string;
+  project: string;
+  cpu: string;
+  memory: string;
+  uptime: string;
+  state: string;
+};
 
 export default function AdminDashboardPage() {
-  const [activeTab, setActiveTab] = useState<"Observability" | "Sandboxes" | "Users" | "LLM">("Observability");
+  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
+  const [activeTab, setActiveTab] = useState<"Observability" | "Sandboxes" | "Users">("Observability");
   const [search, setSearch] = useState("");
-  const [userStatuses, setUserStatuses] = useState<Record<number, string>>({});
+  const [users, setUsers] = useState<UserRecord[]>([]);
+  const [sandboxes, setSandboxes] = useState<SandboxRecord[]>([]);
+  const [loadingData, setLoadingData] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    authApi
+      .getMe()
+      .then((user) => {
+        setIsAdmin(user?.role?.toLowerCase() === "admin");
+      })
+      .catch(() => {
+        setIsAdmin(false);
+      });
+  }, []);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    setLoadingData(true);
+    setActionError(null);
+    Promise.all([
+      apiRequest<{ users: UserRecord[] }>("/api/admin/users").catch(() => ({ users: [] })),
+      apiRequest<{ sandboxes: SandboxRecord[] }>("/api/admin/sandboxes").catch(() => ({ sandboxes: [] })),
+    ])
+      .then(([usersRes, sandboxesRes]) => {
+        setUsers(usersRes.users || []);
+        setSandboxes(sandboxesRes.sandboxes || []);
+      })
+      .finally(() => setLoadingData(false));
+  }, [isAdmin]);
 
   const filteredUsers = users.filter((u) =>
     `${u.name} ${u.email}`.toLowerCase().includes(search.toLowerCase())
   );
 
-  function toggleUserStatus(user: UserRecord) {
-    setUserStatuses((prev) => ({
-      ...prev,
-      [user.id]: (prev[user.id] ?? user.status) === "Active" ? "Inactive" : "Active",
-    }));
+  async function toggleUserStatus(user: UserRecord) {
+    setActionError(null);
+    const nextActive = !user.is_active;
+    try {
+      const updated = await apiRequest<{ id: string; is_active: boolean; status: "Active" | "Inactive" }>(
+        `/api/admin/users/${encodeURIComponent(user.id)}/status`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ is_active: nextActive }),
+        }
+      );
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.id === user.id
+            ? { ...u, is_active: updated.is_active, status: updated.status }
+            : u
+        )
+      );
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to update user status");
+    }
+  }
+
+  if (isAdmin === null) {
+    return (
+      <main className="min-h-screen bg-[#09090b] text-zinc-100">
+        <Navbar />
+        <div className="mx-auto max-w-[1440px] px-4 py-16 sm:px-6">
+          <div className="mx-auto max-w-md rounded-xl border border-zinc-800 bg-[#121215] p-8 text-center text-xs text-zinc-400">
+            Verifying administrator privileges...
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  if (isAdmin === false) {
+    return (
+      <main className="min-h-screen bg-[#09090b] text-zinc-100">
+        <Navbar />
+        <div className="mx-auto max-w-[1440px] px-4 py-16 sm:px-6">
+          <div className="mx-auto max-w-lg rounded-xl border border-zinc-800 bg-[#121215] p-8 text-center shadow-xl">
+            <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-400">
+              <ShieldAlert className="h-6 w-6" />
+            </span>
+            <h2 className="mt-4 text-lg font-semibold text-zinc-100">
+              Admin Access Required
+            </h2>
+            <p className="mt-2 text-xs text-zinc-400 leading-relaxed">
+              Platform administration, host telemetry, and user directory management require an administrator account (`is_superuser`).
+            </p>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+              <Link
+                href="/projects"
+                className="inline-flex h-9 items-center gap-1.5 rounded-md bg-zinc-100 px-4 text-xs font-semibold text-zinc-950 hover:bg-white"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Return to Projects</span>
+              </Link>
+              <Link
+                href="/login"
+                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900 px-4 text-xs font-medium text-zinc-300 hover:text-white"
+              >
+                <span>Switch Account</span>
+              </Link>
+            </div>
+          </div>
+        </div>
+      </main>
+    );
   }
 
   return (
@@ -97,7 +180,7 @@ export default function AdminDashboardPage() {
         {/* Sub-Tabs */}
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-3">
           <div className="flex items-center gap-1 rounded-md border border-zinc-800 bg-[#121215] p-0.5">
-            {(["Observability", "Sandboxes", "Users", "LLM"] as const).map((tab) => (
+            {(["Observability", "Sandboxes", "Users"] as const).map((tab) => (
               <button
                 key={tab}
                 type="button"
@@ -111,10 +194,8 @@ export default function AdminDashboardPage() {
                 {tab === "Observability"
                   ? "Live Infrastructure & Observability"
                   : tab === "Sandboxes"
-                  ? "Active Sandboxes (4)"
-                  : tab === "Users"
-                  ? "RBAC Users (5)"
-                  : "LLM Token Telemetry"}
+                  ? `Active Containers (${sandboxes.length})`
+                  : `Registered Users (${users.length})`}
               </button>
             ))}
           </div>
@@ -132,6 +213,12 @@ export default function AdminDashboardPage() {
             </div>
           )}
         </div>
+
+        {actionError && (
+          <div className="mt-3 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+            {actionError}
+          </div>
+        )}
 
         {/* Tab Body */}
         <div className="mt-4">
@@ -158,27 +245,35 @@ export default function AdminDashboardPage() {
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className="border-b border-zinc-800 bg-[#0c0c0e] text-[11px] uppercase text-zinc-400 font-mono">
-                      <th className="px-4 py-2.5">Container ID</th>
+                      <th className="px-4 py-2.5">Container / Deployment ID</th>
                       <th className="px-4 py-2.5">Target Project</th>
-                      <th className="px-4 py-2.5">CPU Quota</th>
+                      <th className="px-4 py-2.5">CPU Usage</th>
                       <th className="px-4 py-2.5">Memory Usage</th>
-                      <th className="px-4 py-2.5">Uptime</th>
+                      <th className="px-4 py-2.5">PIDs</th>
                       <th className="px-4 py-2.5">State</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-800/80 font-mono">
-                    {activeSandboxes.map((sbx) => (
-                      <tr key={sbx.id} className="hover:bg-[#18181b] transition-colors">
-                        <td className="px-4 py-3 text-cyan-400 font-semibold">{sbx.id}</td>
-                        <td className="px-4 py-3 text-zinc-300">{sbx.project}</td>
-                        <td className="px-4 py-3 text-zinc-400">{sbx.cpu}</td>
-                        <td className="px-4 py-3 text-zinc-400">{sbx.memory}</td>
-                        <td className="px-4 py-3 text-zinc-400">{sbx.uptime}</td>
-                        <td className="px-4 py-3">
-                          <StatusBadge state={sbx.state} size="sm" />
+                    {sandboxes.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-6 text-center text-zinc-500">
+                          {loadingData ? "Loading active containers..." : "No active containers reported."}
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      sandboxes.map((sbx) => (
+                        <tr key={sbx.id} className="hover:bg-[#18181b] transition-colors">
+                          <td className="px-4 py-3 text-cyan-400 font-semibold">{sbx.id}</td>
+                          <td className="px-4 py-3 text-zinc-300">{sbx.project}</td>
+                          <td className="px-4 py-3 text-zinc-400">{sbx.cpu}</td>
+                          <td className="px-4 py-3 text-zinc-400">{sbx.memory}</td>
+                          <td className="px-4 py-3 text-zinc-400">{sbx.uptime}</td>
+                          <td className="px-4 py-3">
+                            <StatusBadge state={sbx.state} size="sm" />
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -198,9 +293,14 @@ export default function AdminDashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-800/80">
-                  {filteredUsers.map((user) => {
-                    const status = userStatuses[user.id] ?? user.status;
-                    return (
+                  {filteredUsers.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-6 text-center text-zinc-500">
+                        {loadingData ? "Loading users..." : "No matching users found."}
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredUsers.map((user) => (
                       <tr key={user.id} className="hover:bg-[#18181b] transition-colors">
                         <td className="px-4 py-2.5">
                           <div className="font-semibold text-zinc-100">{user.name}</div>
@@ -211,12 +311,12 @@ export default function AdminDashboardPage() {
                         <td className="px-4 py-2.5">
                           <span
                             className={`rounded-full border px-2 py-0.5 font-mono text-[10px] ${
-                              status === "Active"
+                              user.is_active
                                 ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
                                 : "border-zinc-700 bg-zinc-800 text-zinc-400"
                             }`}
                           >
-                            {status}
+                            {user.status}
                           </span>
                         </td>
                         <td className="px-4 py-2.5 text-right">
@@ -225,39 +325,12 @@ export default function AdminDashboardPage() {
                             onClick={() => toggleUserStatus(user)}
                             className="rounded border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-300 hover:border-zinc-700 hover:text-white"
                           >
-                            {status === "Active" ? "Deactivate" : "Activate"}
+                            {user.is_active ? "Deactivate" : "Activate"}
                           </button>
                         </td>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {activeTab === "LLM" && (
-            <div className="overflow-x-auto rounded-lg border border-zinc-800 bg-[#121215]">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-zinc-800 bg-[#0c0c0e] text-[11px] uppercase text-zinc-400 font-mono">
-                    <th className="px-4 py-2.5">Model Provider</th>
-                    <th className="px-4 py-2.5">Remediation Invocations</th>
-                    <th className="px-4 py-2.5">Prompt Tokens</th>
-                    <th className="px-4 py-2.5">Completion Tokens</th>
-                    <th className="px-4 py-2.5">Est. Cost</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-800/80 font-mono">
-                  {llmUsage.map((row) => (
-                    <tr key={row.model} className="hover:bg-[#18181b] transition-colors">
-                      <td className="px-4 py-3 text-zinc-100 font-semibold">{row.model}</td>
-                      <td className="px-4 py-3 text-zinc-300">{row.calls}</td>
-                      <td className="px-4 py-3 text-zinc-400">{row.promptTokens}</td>
-                      <td className="px-4 py-3 text-zinc-400">{row.completionTokens}</td>
-                      <td className="px-4 py-3 text-emerald-400 font-semibold">{row.cost}</td>
-                    </tr>
-                  ))}
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>

@@ -387,6 +387,21 @@ class AppDeployer:
 
         running_apps = [a for a in self.list_apps() if a["status"] == "running" and a["slug"] and a["port"]]
 
+        if routing_mode != "pathprefix":
+            for app in running_apps:
+                slug = app["slug"]
+                name = f"app-{slug}"
+                router: dict[str, Any] = {
+                    "rule": f"Host(`{slug}.{self.settings.apps_domain}`)",
+                    "service": name,
+                    "entryPoints": [self.settings.apps_entrypoint],
+                }
+                if self.settings.apps_cert_resolver:
+                    router["tls"] = {"certResolver": self.settings.apps_cert_resolver}
+                routers[name] = router
+                services[name] = {"loadBalancer": {"servers": [{"url": f"http://{name}:{app['port']}"}]}}
+            return {"http": {"routers": routers, "services": services}}
+
         for app in running_apps:
             slug = app["slug"]
             name = f"app-{slug}"

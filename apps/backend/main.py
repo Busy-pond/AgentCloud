@@ -34,16 +34,18 @@ from github_auth import (
 )
 from rate_limit import rate_limited
 from sandbox_cloner import SandboxedRepositoryAnalyzer
-from session_auth import bearer_token, get_current_session
+from session_auth import bearer_token, get_current_session, require_admin
 from stores import SessionRecord
 from deployment_routes import router as deployment_router
 from sandbox_routes import router as sandbox_router
 try:
+    from apps.backend.routers.admin_routes import router as admin_router
     from apps.backend.routers.auth_routes import router as auth_router
     from apps.backend.routers.project_routes import router as project_router
     from apps.backend.routers.repository_routes import router as repository_router
     from apps.backend.routers.user_routes import router as user_router
 except ImportError:
+    from routers.admin_routes import router as admin_router
     from routers.auth_routes import router as auth_router
     from routers.project_routes import router as project_router
     from routers.repository_routes import router as repository_router
@@ -75,10 +77,16 @@ app.add_middleware(
 app.include_router(deployment_router)
 app.include_router(sandbox_router)
 app.include_router(auth_router)
+app.include_router(admin_router)
 app.include_router(user_router)
 app.include_router(project_router)
 app.include_router(repository_router)
 app.include_router(remediation_router)
+
+
+@app.on_event("startup")
+def _validate_startup_config():
+    settings.validate_production_secrets()
 
 
 @app.exception_handler(Exception)
@@ -255,6 +263,8 @@ def whoami(session: SessionRecord = Depends(get_current_session)):
         "installation_id": session.installation_id,
         "expires_at": session.expires_at,
         "verified_user": session.github_user_id is not None,
+        "role": session.role,
+        "owner_key": session.owner_key,
     }
 
 
@@ -316,9 +326,10 @@ async def analyze_repository(
 async def get_server_observability(
     history: bool = Query(default=True),
     limit: int = Query(default=60, ge=1, le=200),
+    _admin: SessionRecord = Depends(require_admin),
     client: DockerTesterClient = Depends(get_docker_tester),
 ):
-    """Proxy live and historical server + multi-component deployment telemetry."""
+    """Proxy live and historical server + multi-component deployment telemetry (admin only)."""
     try:
         return await asyncio.to_thread(client.server_metrics, history, limit)
     except DockerTesterError as exc:
@@ -329,9 +340,10 @@ async def get_server_observability(
 @app.get("/observability/components/{name}/processes")
 async def get_component_processes(
     name: str,
+    _admin: SessionRecord = Depends(require_admin),
     client: DockerTesterClient = Depends(get_docker_tester),
 ):
-    """Fetch live process info inside a specific deployment or platform container."""
+    """Fetch live process info inside a specific deployment or platform container (admin only)."""
     try:
         return await asyncio.to_thread(client.component_processes, name)
     except DockerTesterError as exc:

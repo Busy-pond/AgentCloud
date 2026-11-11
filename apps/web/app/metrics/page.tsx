@@ -14,17 +14,24 @@ export default function MetricsPage() {
 
   useEffect(() => {
     authApi.getMe().then((user) => {
-      // In this environment, check if user has admin role or username/email indicates admin
-      const isUserAdmin =
-        user?.role === "Admin" ||
-        user?.email?.toLowerCase().includes("admin") ||
-        user?.username?.toLowerCase().includes("admin") ||
-        user?.email === "srishti@example.com";
-      setIsAdmin(isUserAdmin);
+      setIsAdmin(user?.role?.toLowerCase() === "admin");
     }).catch(() => {
       setIsAdmin(false);
     });
   }, []);
+
+  if (isAdmin === null) {
+    return (
+      <main className="min-h-screen bg-[#09090b] text-zinc-100">
+        <Navbar />
+        <div className="mx-auto max-w-[1440px] px-4 py-16 sm:px-6">
+          <div className="mx-auto max-w-md rounded-xl border border-zinc-800 bg-[#121215] p-8 text-center text-xs text-zinc-400">
+            Verifying administrator credentials...
+          </div>
+        </div>
+      </main>
+    );
+  }
 
   if (isAdmin === false) {
     return (

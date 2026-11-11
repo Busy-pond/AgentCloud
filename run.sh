@@ -47,7 +47,9 @@ export REDIS_URL="redis://${REDIS_HOST}:6379/0"
 export FRONTEND_URL="http://localhost:3000/projects/new"
 export GITHUB_PRIVATE_KEY_PATH="agentcloud-dev-a34656.2026-09-21.private-key.pem"
 export DOCKER_TESTER_URL="http://${DOCKER_TESTER_HOST}:9999"
-export DOCKER_TESTER_TOKEN="${DOCKER_TESTER_AUTH_TOKEN:-c76a43f112fe02166aed41f53922802e15c5f3a90701ce7859b32b535fb42a77}"
+if [ -n "$DOCKER_TESTER_AUTH_TOKEN" ]; then
+  export DOCKER_TESTER_TOKEN="$DOCKER_TESTER_AUTH_TOKEN"
+fi
 
 echo "Database host: ${POSTGRES_HOST}:${POSTGRES_PORT}"
 echo "Redis URL:     ${REDIS_URL}"

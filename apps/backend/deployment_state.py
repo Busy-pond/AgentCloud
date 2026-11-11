@@ -82,6 +82,7 @@ class RemediationAttemptRecord:
 class DeploymentRecord:
     id: str
     repository: dict[str, Any]
+    owner_key: str = ""
     state: DeploymentState = DeploymentState.QUEUED
     version: int = 1
     initial_commit_sha: Optional[str] = None
@@ -118,12 +119,16 @@ class DurableDeploymentStore:
     PERSISTENCE_PATH = "/tmp/agentcloud_durable_deployments.pkl"
 
     def __init__(self, persistence_path: Optional[str] = None) -> None:
+        self._persist = not (persistence_path is None and os.getenv("PYTEST_CURRENT_TEST"))
         self._path = persistence_path or self.PERSISTENCE_PATH
         self._deployments: dict[str, DeploymentRecord] = {}
         self._lock = RLock()
-        self._load()
+        if self._persist:
+            self._load()
 
     def _load(self) -> None:
+        if not self._persist:
+            return
         try:
             if os.path.exists(self._path):
                 with open(self._path, "rb") as f:
@@ -134,6 +139,8 @@ class DurableDeploymentStore:
             pass
 
     def _save(self) -> None:
+        if not self._persist:
+            return
         try:
             tmp_path = f"{self._path}.tmp"
             with open(tmp_path, "wb") as f:
@@ -142,12 +149,18 @@ class DurableDeploymentStore:
         except Exception:
             pass
 
-    def create(self, repository: dict[str, Any], initial_commit_sha: Optional[str] = None) -> DeploymentRecord:
+    def create(
+        self,
+        repository: dict[str, Any],
+        initial_commit_sha: Optional[str] = None,
+        owner_key: str = "",
+    ) -> DeploymentRecord:
         with self._lock:
             deployment_id = str(uuid4())
             record = DeploymentRecord(
                 id=deployment_id,
                 repository=repository,
+                owner_key=owner_key,
                 initial_commit_sha=initial_commit_sha,
                 state=DeploymentState.QUEUED,
                 version=1,
@@ -163,13 +176,21 @@ class DurableDeploymentStore:
 
     def get(self, deployment_id: str) -> Optional[DeploymentRecord]:
         with self._lock:
-            self._load()
             return self._deployments.get(deployment_id)
 
     def list_all(self) -> list[DeploymentRecord]:
         with self._lock:
-            self._load()
             return list(self._deployments.values())
+
+    def list_for_owner(self, owner_key: str) -> list[DeploymentRecord]:
+        with self._lock:
+            return [d for d in self._deployments.values() if d.owner_key == owner_key]
+
+    def delete(self, deployment_id: str) -> None:
+        with self._lock:
+            if deployment_id in self._deployments:
+                del self._deployments[deployment_id]
+                self._save()
 
     def transition(
         self,

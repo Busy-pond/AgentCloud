@@ -27,7 +27,7 @@ from docker_tester_client import DockerTesterClient, DockerTesterError
 from github_auth import GitHubError, format_repository, get_installation_repository, get_installation_token, open_pull_request
 from pipeline_queue import PipelineQueue, get_pipeline_queue
 from rate_limit import rate_limited
-from session_auth import bearer_token, get_current_session, get_owned_deployment
+from session_auth import get_current_session, get_owned_deployment, get_stream_session
 from stores import SecretsUnavailableError, SessionRecord
 
 from adapters.service_adapters import RealAnalyzerAdapter, RealDockerTesterAdapter, RealAgentAdapter
@@ -141,10 +141,17 @@ def serialize_obj(obj: Any) -> Any:
     return obj
 
 
+def _require_owned_durable(record, session: SessionRecord):
+    if not record or (record.owner_key != session.owner_key and not session.is_admin):
+        raise HTTPException(status_code=404, detail="Deployment not found")
+    return record
+
+
 @router.post("/orchestrate", status_code=status.HTTP_202_ACCEPTED)
 async def start_orchestration(
     request: OrchestrationRequest,
     background_tasks: BackgroundTasks,
+    session: SessionRecord = Depends(get_current_session),
 ) -> dict[str, Any]:
     repo = dict(request.repository)
     full_name = repo.get("full_name") or repo.get("name") or "repo"
@@ -155,8 +162,9 @@ async def start_orchestration(
 
     access_token = request.access_token
     if not access_token or access_token == "dummy-token":
+        inst_id = session.installation_id or 166511117
         try:
-            token_resp = await get_installation_token(166511117)
+            token_resp = await get_installation_token(inst_id)
             if token_resp and "token" in token_resp:
                 access_token = token_resp["token"]
         except Exception as e:
@@ -165,15 +173,26 @@ async def start_orchestration(
     record = deployment_store.create(
         repository=repo,
         initial_commit_sha=request.target_revision,
+        owner_key=session.owner_key,
     )
     record.requires_manual_approval = request.require_manual_approval
 
-    background_tasks.add_task(
-        _run_pipeline_background,
-        record.id,
-        access_token,
-        request.require_manual_approval,
-    )
+    if settings.USE_CELERY:
+        from tasks import run_deployment_pipeline
+        run_deployment_pipeline.delay(
+            record.id,
+            repo,
+            access_token,
+            request.target_revision,
+            request.require_manual_approval,
+        )
+    else:
+        background_tasks.add_task(
+            _run_pipeline_background,
+            record.id,
+            access_token,
+            request.require_manual_approval,
+        )
 
     state_str = record.state.value if isinstance(record.state, Enum) else str(record.state)
     return {
@@ -216,15 +235,23 @@ async def create_deployment(
 
 @router.get("")
 async def list_deployments(
-    request: Request,
+    session: SessionRecord = Depends(get_current_session),
     store=Depends(get_deployment_store),
 ):
     results = []
     seen_ids = set()
 
-    # 1. Include all durable orchestrated deployments
+    # 1. User-owned SQL deployments
+    for d in store.list_for_owner(session.owner_key):
+        seen_ids.add(d.id)
+        results.append(summarize(d))
+
+    # 2. User-owned durable orchestrated deployments (admins see all durable deployments)
     from live_container_inspector import inspect_live_deployment
-    for d in deployment_store.list_all():
+    durable_items = deployment_store.list_all() if session.is_admin else deployment_store.list_for_owner(session.owner_key)
+    for d in durable_items:
+        if d.id in seen_ids:
+            continue
         repo_name = d.repository.get("name") or d.repository.get("full_name") or "app"
         slug = make_slug(repo_name, d.id)
         state_str = d.state.value if isinstance(d.state, Enum) else str(d.state)
@@ -243,33 +270,19 @@ async def list_deployments(
             "updated_at": d.updated_at.isoformat() if hasattr(d, "updated_at") and d.updated_at else None,
         })
 
-    # 2. Check if a bearer session is provided for user-owned deployments in ephemeral store
-    auth_header = request.headers.get("Authorization")
-    if auth_header and auth_header.startswith("Bearer "):
-        token = auth_header.split(" ", 1)[1].strip()
-        try:
-            s_store = get_session_store()
-            session = s_store.get(token)
-            if session:
-                for d in store.list_for_owner(session.owner_key):
-                    if d.id not in seen_ids:
-                        seen_ids.add(d.id)
-                        results.append(summarize(d))
-        except Exception:
-            pass
-
     return {"deployments": results}
 
 
 @router.get("/{deployment_id}")
 async def get_deployment(
     deployment_id: str,
-    request: Request,
+    session: SessionRecord = Depends(get_current_session),
     store=Depends(get_deployment_store),
 ):
     # 1. Check DurableDeploymentStore (used by orchestrator)
     record = deployment_store.get(deployment_id)
-    if record:
+    if record is not None:
+        _require_owned_durable(record, session)
         from live_container_inspector import inspect_live_deployment
         repo_name = record.repository.get("name") or record.repository.get("full_name") or "app"
         slug = make_slug(repo_name, record.id)
@@ -314,13 +327,10 @@ async def get_deployment(
             "updated_at": record.updated_at.isoformat() if hasattr(record.updated_at, "isoformat") else str(record.updated_at),
         }
 
-    # 2. Check Postgres / SQL store
-    try:
-        d = store.get(deployment_id)
-        if d:
-            return d.to_dict()
-    except Exception:
-        pass
+    # 2. Check Postgres / SQL store with ownership check
+    d = store.get(deployment_id)
+    if d is not None and (d.owner_key == session.owner_key or session.is_admin):
+        return d.to_dict()
 
     raise HTTPException(status_code=404, detail=f"Deployment {deployment_id} not found")
 
@@ -355,10 +365,12 @@ async def stream_deployment_events(
 
 
 @router.get("/{deployment_id}/status")
-async def get_deployment_status(deployment_id: str) -> DeploymentStatusResponse:
+async def get_deployment_status(
+    deployment_id: str,
+    session: SessionRecord = Depends(get_current_session),
+) -> DeploymentStatusResponse:
     record = deployment_store.get(deployment_id)
-    if not record:
-        raise HTTPException(status_code=404, detail=f"Deployment {deployment_id} not found")
+    _require_owned_durable(record, session)
 
     return DeploymentStatusResponse(
         id=record.id,
@@ -374,10 +386,12 @@ async def get_deployment_status(deployment_id: str) -> DeploymentStatusResponse:
 
 
 @router.get("/{deployment_id}/stream")
-async def stream_deployment_progress(deployment_id: str) -> StreamingResponse:
+async def stream_deployment_progress(
+    deployment_id: str,
+    session: SessionRecord = Depends(get_stream_session),
+) -> StreamingResponse:
     record = deployment_store.get(deployment_id)
-    if not record:
-        raise HTTPException(status_code=404, detail="Deployment not found")
+    _require_owned_durable(record, session)
 
     async def event_generator():
         from live_container_inspector import inspect_live_deployment
@@ -414,13 +428,13 @@ async def stream_deployment_progress(deployment_id: str) -> StreamingResponse:
 @router.post("/{deployment_id}/cancel")
 async def cancel_deployment(
     deployment_id: str,
-    authorization: str = Header(default=""),
-    sessions=Depends(get_session_store),
+    session: SessionRecord = Depends(get_current_session),
     store=Depends(get_deployment_store),
     orchestrator: DeploymentOrchestrator = Depends(get_orchestrator),
 ) -> dict[str, Any]:
     record = deployment_store.get(deployment_id)
-    if record and not authorization:
+    if record is not None:
+        _require_owned_durable(record, session)
         analyzer = RealAnalyzerAdapter(access_token="")
         docker_service = RealDockerTesterAdapter(docker_tester_url=getattr(settings, "DOCKER_TESTER_URL", "http://localhost:8001"))
         agent = RealAgentAdapter()
@@ -438,8 +452,6 @@ async def cancel_deployment(
         await event_broker.publish(deployment_id, "CANCELLED", {"state": cancelled.state})
         return {"deployment_id": cancelled.id, "state": cancelled.state}
 
-    token = bearer_token(authorization)
-    session = get_current_session(token, sessions)
     deployment = get_owned_deployment(deployment_id, session, store)
     if deployment.state not in IN_FLIGHT_STATES:
         raise HTTPException(status_code=409, detail="Only in-flight deployments can be cancelled")
@@ -454,32 +466,31 @@ async def cancel_deployment(
 async def approve_deployment(
     deployment_id: str,
     body: ApprovalRequest | None = None,
-    authorization: str = Header(default=""),
-    sessions=Depends(get_session_store),
+    session: SessionRecord = Depends(get_current_session),
     store=Depends(get_deployment_store),
     orchestrator: DeploymentOrchestrator = Depends(get_orchestrator),
     queue: PipelineQueue = Depends(get_pipeline_queue),
 ):
     record = deployment_store.get(deployment_id)
-    if record is not None and body is not None and body.approver:
-        if record.state in (DurableDeploymentState.DEPLOYING, DurableDeploymentState.PASSED):
-            return {"deployment_id": record.id, "state": record.state}
-        if record.state != DurableDeploymentState.BLOCKED:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Deployment in state {record.state} cannot be manually approved",
+    if record is not None:
+        _require_owned_durable(record, session)
+        if body is not None and body.approver:
+            if record.state in (DurableDeploymentState.DEPLOYING, DurableDeploymentState.PASSED):
+                return {"deployment_id": record.id, "state": record.state}
+            if record.state != DurableDeploymentState.BLOCKED:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Deployment in state {record.state} cannot be manually approved",
+                )
+            record.approved_by = body.approver
+            deployment_store.transition(
+                deployment_id,
+                DurableDeploymentState.DEPLOYING,
+                expected_version=record.version,
             )
-        record.approved_by = body.approver
-        deployment_store.transition(
-            deployment_id,
-            DurableDeploymentState.DEPLOYING,
-            expected_version=record.version,
-        )
-        await event_broker.publish(deployment_id, "APPROVED", {"approved_by": body.approver})
-        return {"deployment_id": record.id, "state": DurableDeploymentState.DEPLOYING}
+            await event_broker.publish(deployment_id, "APPROVED", {"approved_by": body.approver})
+            return {"deployment_id": record.id, "state": DurableDeploymentState.DEPLOYING}
 
-    token = bearer_token(authorization)
-    session = get_current_session(token, sessions)
     deployment = get_owned_deployment(deployment_id, session, store)
     try:
         updated = orchestrator.approve(deployment.id)

@@ -187,21 +187,36 @@ class DeploymentRoutesWorkerTests(unittest.TestCase):
     def test_start_orchestration_dispatches_to_celery_when_enabled(self, mock_celery_delay):
         from starlette.testclient import TestClient
         from main import app
-        from deployment_routes import deployment_store
+        from db import Database
+        from dependencies import get_session_store
+        from stores import SqlSessionStore
 
-        client = TestClient(app)
-        payload = {
-            "repository": {"name": "celery-test", "clone_url": "https://github.com/org/celery-test.git"},
-            "access_token": "token_test_123",
-            "target_revision": "rev_celery",
-            "require_manual_approval": False,
-        }
-        response = client.post("/deployments/orchestrate", json=payload)
-        self.assertEqual(response.status_code, 202)
-        mock_celery_delay.assert_called_once()
-        args = mock_celery_delay.call_args[0]
-        # args: (deployment_id, repository, access_token, target_revision, require_manual_approval)
-        self.assertEqual(args[1]["name"], "celery-test")
-        self.assertEqual(args[2], "token_test_123")
-        self.assertEqual(args[3], "rev_celery")
-        self.assertFalse(args[4])
+        db = Database("sqlite://")
+        db.create_all()
+        sessions = SqlSessionStore(db)
+        code, _ = sessions.create(installation_id=101, github_user_id=501, github_login="worker-tester")
+        token, _ = sessions.redeem_login_code(code)
+        app.dependency_overrides[get_session_store] = lambda: sessions
+        try:
+            client = TestClient(app)
+            payload = {
+                "repository": {"name": "celery-test", "clone_url": "https://github.com/org/celery-test.git"},
+                "access_token": "token_test_123",
+                "target_revision": "rev_celery",
+                "require_manual_approval": False,
+            }
+            response = client.post(
+                "/deployments/orchestrate",
+                json=payload,
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            self.assertEqual(response.status_code, 202)
+            mock_celery_delay.assert_called_once()
+            args = mock_celery_delay.call_args[0]
+            # args: (deployment_id, repository, access_token, target_revision, require_manual_approval)
+            self.assertEqual(args[1]["name"], "celery-test")
+            self.assertEqual(args[2], "token_test_123")
+            self.assertEqual(args[3], "rev_celery")
+            self.assertFalse(args[4])
+        finally:
+            app.dependency_overrides.clear()

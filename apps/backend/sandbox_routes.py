@@ -37,6 +37,7 @@ from live_container_inspector import (
     inspect_live_deployment,
 )
 from session_auth import bearer_token, get_current_session, get_owned_deployment
+from stores import SessionRecord
 
 logger = logging.getLogger("agentcloud.backend.sandbox_routes")
 
@@ -72,10 +73,23 @@ def resolve_deployment(
 ) -> Deployment | None:
     if _global_sandbox_manager is not None:
         return None
-    if id.startswith("ctr-") or durable_deployment_store.get(id) is not None:
-        return None
-    token = bearer_token(authorization)
+    token = bearer_token(authorization) if authorization else ""
+    if not token:
+        raise HTTPException(
+            status_code=401,
+            detail="Missing bearer session token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     session = get_current_session(token, sessions)
+    if id.startswith("ctr-"):
+        if not session.is_admin:
+            raise HTTPException(status_code=403, detail="Admin access required for raw container inspection")
+        return None
+    durable = durable_deployment_store.get(id)
+    if durable is not None:
+        if durable.owner_key != session.owner_key and not session.is_admin:
+            raise HTTPException(status_code=404, detail="Deployment not found")
+        return None
     return get_owned_deployment(id, session, store)
 
 
