@@ -373,3 +373,136 @@
   animation: serviceConfettiFall 2.6s ease-out forwards;
 }
 
+/* --------------------------------------------------------------------------
+   AgentCloud Brand Logo Animations (hover accordion, ambient wave, loading)
+   -------------------------------------------------------------------------- */
+
+@keyframes acLayerFloatBack {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(3px); }
+}
+
+@keyframes acLayerFloatMid {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-1px); }
+}
+
+@keyframes acLayerFloatFront {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-4px); }
+}
+
+@keyframes acRimPulse {
+  0%, 100% { stroke-opacity: 0.45; }
+  50% { stroke-opacity: 0.95; }
+}
+
+@keyframes acGlyphTrace {
+  0%, 15% {
+    stroke-dashoffset: 32;
+    opacity: 0.35;
+  }
+  50%, 85% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0.85;
+  }
+}
+
+.ac-logo-hover .ac-layer-front,
+.ac-logo-hover .ac-layer-mid,
+.ac-logo-hover .ac-layer-back,
+.ac-logo-hover .ac-logo-glyph,
+.ac-logo-hover .ac-logo-rim {
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    stroke-opacity 220ms ease;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.group:hover .ac-logo-hover .ac-layer-front,
+.ac-logo-hover:hover .ac-layer-front {
+  transform: translateY(-4px);
+}
+
+.group:hover .ac-logo-hover .ac-layer-mid,
+.ac-logo-hover:hover .ac-layer-mid {
+  transform: translateY(-0.5px);
+}
+
+.group:hover .ac-logo-hover .ac-layer-back,
+.ac-logo-hover:hover .ac-layer-back {
+  transform: translateY(3.5px);
+}
+
+.group:hover .ac-logo-hover .ac-logo-rim,
+.ac-logo-hover:hover .ac-logo-rim {
+  stroke-opacity: 0.95;
+}
+
+.group:hover .ac-logo-hover .ac-logo-glyph,
+.ac-logo-hover:hover .ac-logo-glyph {
+  transform: scale(1.05);
+}
+
+.ac-logo-ambient .ac-layer-back {
+  animation: acLayerFloatBack 3.2s ease-in-out infinite;
+}
+
+.ac-logo-ambient .ac-layer-mid {
+  animation: acLayerFloatMid 3.2s ease-in-out infinite;
+  animation-delay: 0.12s;
+}
+
+.ac-logo-ambient .ac-layer-front {
+  animation: acLayerFloatFront 3.2s ease-in-out infinite;
+  animation-delay: 0.24s;
+}
+
+.ac-logo-ambient .ac-logo-rim {
+  animation: acRimPulse 3.2s ease-in-out infinite;
+}
+
+.ac-logo-loading .ac-layer-back {
+  animation: acLayerFloatBack 1.35s ease-in-out infinite;
+}
+
+.ac-logo-loading .ac-layer-mid {
+  animation: acLayerFloatMid 1.35s ease-in-out infinite;
+  animation-delay: 0.1s;
+}
+
+.ac-logo-loading .ac-layer-front {
+  animation: acLayerFloatFront 1.35s ease-in-out infinite;
+  animation-delay: 0.2s;
+}
+
+.ac-logo-loading .ac-glyph-left,
+.ac-logo-loading .ac-glyph-slash,
+.ac-logo-loading .ac-glyph-right {
+  stroke-dasharray: 32;
+  animation: acGlyphTrace 1.35s ease-in-out infinite;
+}
+
+.ac-logo-loading .ac-glyph-slash {
+  animation-delay: 0.12s;
+}
+
+.ac-logo-loading .ac-glyph-right {
+  animation-delay: 0.24s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ac-logo-ambient *,
+  .ac-logo-loading *,
+  .ac-logo-hover * {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}
+

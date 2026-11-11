@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import PublicNavbar from "@/components/layout/PublicNavbar";
 import HeroTopologyGraphic from "@/components/graphics/HeroTopologyGraphic";
+import AgentCloudLogo from "@/components/ui/AgentCloudLogo";
 
 const STAGES = [
   {
@@ -788,10 +789,8 @@ export default function LandingIntroductionPage() {
         </motion.section>
 
         <footer className="border-t border-zinc-800/80 pt-8 pb-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-500">
-          <div className="flex items-center gap-2.5 font-semibold text-zinc-200">
-            <span className="flex h-6 w-6 items-center justify-center rounded border border-zinc-700 bg-zinc-900 font-mono text-[10px] font-bold">
-              AC
-            </span>
+          <div className="group flex items-center gap-2.5 font-semibold text-zinc-200">
+            <AgentCloudLogo size={24} animation="hover" />
             <span>AgentCloud</span>
           </div>
 

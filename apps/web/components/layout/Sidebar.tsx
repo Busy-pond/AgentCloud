@@ -13,6 +13,7 @@ import {
   Home,
   Plus,
 } from "lucide-react";
+import AgentCloudLogo from "@/components/ui/AgentCloudLogo";
 
 const navigation = [
   { label: "Overview", href: "/", icon: Home },
@@ -38,11 +39,9 @@ function SidebarContent() {
         <Link
           href="/"
           aria-label="AgentCloud home"
-          className="flex items-center gap-2.5 overflow-hidden text-zinc-100"
+          className="group flex items-center gap-2.5 overflow-hidden text-zinc-100"
         >
-          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-zinc-700 bg-zinc-900 font-mono text-[11px] font-semibold text-zinc-200">
-            AC
-          </span>
+          <AgentCloudLogo size={24} animation="hover" />
           {!collapsed && (
             <span className="truncate text-[13px] font-semibold tracking-tight">
               AgentCloud

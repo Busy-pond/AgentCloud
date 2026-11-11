@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowRight } from "lucide-react";
+import AgentCloudLogo from "@/components/ui/AgentCloudLogo";
 
 export default function PublicNavbar() {
   const pathname = usePathname();
@@ -14,11 +15,9 @@ export default function PublicNavbar() {
         <div className="flex items-center gap-6">
           <Link
             href="/"
-            className="flex items-center gap-2.5 font-semibold tracking-tight text-zinc-100 transition-colors hover:text-white"
+            className="group flex items-center gap-2.5 font-semibold tracking-tight text-zinc-100 transition-colors hover:text-white"
           >
-            <span className="flex h-7 w-7 items-center justify-center rounded border border-zinc-700 bg-zinc-900 font-mono text-xs font-bold text-zinc-100 shadow-sm">
-              AC
-            </span>
+            <AgentCloudLogo size={28} animation="hover" />
             <span className="text-sm font-semibold tracking-tight">
               AgentCloud
             </span>

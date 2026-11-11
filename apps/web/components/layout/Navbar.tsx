@@ -16,6 +16,7 @@ import {
   ArrowRight,
   Activity,
 } from "lucide-react";
+import AgentCloudLogo from "@/components/ui/AgentCloudLogo";
 
 const navItems = [
   { label: "Projects", href: "/projects" },
@@ -79,11 +80,9 @@ function NavbarContent() {
           <div className="flex items-center gap-2 text-xs">
             <Link
               href="/"
-              className="flex items-center gap-2 font-semibold tracking-tight text-zinc-100 transition-colors hover:text-white"
+              className="group flex items-center gap-2 font-semibold tracking-tight text-zinc-100 transition-colors hover:text-white"
             >
-              <span className="flex h-6 w-6 items-center justify-center rounded border border-zinc-700 bg-zinc-900 font-mono text-[11px] text-zinc-200">
-                AC
-              </span>
+              <AgentCloudLogo size={24} animation="hover" />
               <span className="text-[13px] font-semibold">AgentCloud</span>
             </Link>
 
