@@ -54,6 +54,12 @@ from remediation_routes import router as remediation_router
 configure_logging(settings.LOG_LEVEL)
 logger = logging.getLogger("agentcloud.backend.main")
 
+if settings.is_production:
+    if not settings.JWT_SECRET_KEY or settings.JWT_SECRET_KEY == "agentcloud-default-jwt-secret-key-change-in-production":
+        raise RuntimeError("FATAL: JWT_SECRET_KEY must be configured with a secure random secret in production.")
+    if len(settings.JWT_SECRET_KEY) < 32:
+        raise RuntimeError("FATAL: JWT_SECRET_KEY must be at least 32 characters long in production.")
+
 STATE_COOKIE = "agentcloud_oauth_state"
 
 app = FastAPI(title="AgentCloud Backend")
@@ -83,9 +89,14 @@ app.include_router(remediation_router)
 
 @app.exception_handler(Exception)
 async def unhandled_error(request: Request, exc: Exception):
-    """Generic message to clients; details only in server logs."""
+    """Generic message to clients; details only in server logs with secret redaction."""
     request_id = uuid.uuid4().hex[:12]
-    logger.exception("unhandled error", extra={"request_id": request_id, "path": request.url.path})
+    try:
+        from guardrails.secret_redactor import scrub_secrets
+        redacted_exc = scrub_secrets(str(exc))
+    except Exception:
+        redacted_exc = str(exc)
+    logger.error("unhandled error: %s", redacted_exc, extra={"request_id": request_id, "path": request.url.path})
     return JSONResponse(status_code=500, content={"detail": "Internal server error", "request_id": request_id})
 
 

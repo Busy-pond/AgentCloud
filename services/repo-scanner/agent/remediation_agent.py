@@ -11,7 +11,22 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
+from pathlib import Path
 from typing import Any
+
+guardrails_dir = Path(__file__).resolve().parents[3] / "guardrails"
+if str(guardrails_dir.parent) not in sys.path:
+    sys.path.insert(0, str(guardrails_dir.parent))
+
+try:
+    from guardrails.policy_engine import default_policy_engine, PolicyViolationError
+    from guardrails.secret_redactor import default_redactor
+except ImportError:
+    default_policy_engine = None  # type: ignore
+    default_redactor = None  # type: ignore
+    class PolicyViolationError(PermissionError):  # type: ignore
+        pass
 
 from .llm_providers import get_provider
 from .sandbox_tools import SandboxTools, SandboxToolError
@@ -140,6 +155,8 @@ class RemediationAgent:
     def __init__(self, sandbox_id: str, tools: SandboxTools | None = None, require_llm: bool = False):
         self.sandbox_id = sandbox_id
         self.tools = tools or SandboxTools(sandbox_id)
+        self.policy_engine = default_policy_engine
+        self.secret_redactor = default_redactor
         self._tool_call_log: list[ToolCallLog] = []
         self._call_sequence = 0
         self._provider = get_provider()
@@ -363,8 +380,18 @@ class RemediationAgent:
     # ------------------------------------------------------------------
 
     def _dispatch_tool(self, name: str, args: dict[str, Any]) -> tuple[Any, bool]:
-        """Execute a named tool with arguments. Returns (result, success)."""
+        """Execute a named tool with arguments. Evaluates through PolicyEngine and redacts secrets."""
         try:
+            # Deterministic Policy Engine gate
+            if self.policy_engine is not None:
+                decision = self.policy_engine.evaluate_action(
+                    subject=self.sandbox_id,
+                    action_name=name,
+                    parameters=args,
+                )
+                if not decision.allowed:
+                    raise PolicyViolationError(decision)
+
             if name == "list_files":
                 result = self.tools.list_files(args.get("path", "."))
                 summary = f"Listed {len(result)} entries"
@@ -402,6 +429,10 @@ class RemediationAgent:
                 result = f"Unknown tool: {name}"
                 summary = "Unknown tool"
 
+            # Scrub secrets from output
+            if self.secret_redactor is not None and isinstance(result, str):
+                result = self.secret_redactor.redact(result)
+
             self._tool_call_log.append(ToolCallLog(
                 sequence=self._call_sequence,
                 tool_name=name,
@@ -411,8 +442,10 @@ class RemediationAgent:
             ))
             return result, True
 
-        except (SandboxToolError, Exception) as e:
+        except (SandboxToolError, PolicyViolationError, Exception) as e:
             error_msg = str(e)
+            if self.secret_redactor is not None:
+                error_msg = self.secret_redactor.redact(error_msg)
             logger.error("Tool '%s' failed: %s", name, error_msg)
             self._tool_call_log.append(ToolCallLog(
                 sequence=self._call_sequence,

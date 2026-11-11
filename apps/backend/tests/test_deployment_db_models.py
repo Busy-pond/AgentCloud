@@ -188,6 +188,12 @@ class DeploymentRoutesWorkerTests(unittest.TestCase):
         from starlette.testclient import TestClient
         from main import app
         from deployment_routes import deployment_store
+        from dependencies import get_session_store
+
+        sessions = get_session_store()
+        code, _ = sessions.create(installation_id=1, github_user_id=1, github_login="celery-user")
+        token, _ = sessions.redeem_login_code(code)
+        headers = {"Authorization": f"Bearer {token}"}
 
         client = TestClient(app)
         payload = {
@@ -196,7 +202,7 @@ class DeploymentRoutesWorkerTests(unittest.TestCase):
             "target_revision": "rev_celery",
             "require_manual_approval": False,
         }
-        response = client.post("/deployments/orchestrate", json=payload)
+        response = client.post("/deployments/orchestrate", json=payload, headers=headers)
         self.assertEqual(response.status_code, 202)
         mock_celery_delay.assert_called_once()
         args = mock_celery_delay.call_args[0]

@@ -10,8 +10,20 @@ import base64
 import json
 import logging
 import re
+import sys
 from pathlib import Path, PurePosixPath
 from typing import Any
+
+guardrails_dir = Path(__file__).resolve().parents[3] / "guardrails"
+if str(guardrails_dir.parent) not in sys.path:
+    sys.path.insert(0, str(guardrails_dir.parent))
+
+try:
+    from guardrails.secret_redactor import scrub_secrets
+except ImportError:
+    _DEFAULT_SECRET_RE = re.compile(r"(gh[opsu]_[A-Za-z0-9]+|x-access-token:[^@\s]+|AIza[0-9A-Za-z\-_]{35}|sk-(?:proj-)?[A-Za-z0-9_\-]{32,})")
+    def scrub_secrets(text: str) -> str:
+        return _DEFAULT_SECRET_RE.sub("[REDACTED]", text or "")
 
 from sandbox.config import SandboxConfig
 from sandbox.exceptions import SandboxNotFoundError
@@ -40,9 +52,13 @@ class WorkspaceError(Exception):
         self.status_code = status_code
 
 
+_LEGACY_TOKEN_RE = re.compile(r"(gh[opsu]_[A-Za-z0-9_]+|x-access-token:[^@\s]+|\[REDACTED_[A-Z_]+\])")
+
+
 def scrub(text: str) -> str:
-    """Remove anything that looks like a GitHub token from text we return or log."""
-    return _TOKEN_RE.sub("[REDACTED]", text or "")
+    """Remove secrets (tokens, API keys, credentials) from text we return or log."""
+    res = scrub_secrets(text or "")
+    return _LEGACY_TOKEN_RE.sub("[REDACTED]", res)
 
 
 def git_auth_env(token: str, host: str) -> dict[str, str]:
@@ -252,6 +268,13 @@ class WorkspaceService:
         rel = PurePosixPath(path.replace("\\", "/"))
         if rel.is_absolute() or ".." in rel.parts:
             raise WorkspaceError("path must be relative to the repository and must not contain '..'")
+        filename = rel.name.lower()
+        if (
+            filename.startswith(".env")
+            or filename.endswith((".pem", ".key", ".pfx", ".der", ".crt"))
+            or filename in ("credentials.json", "secrets.json", "id_rsa", "id_ecdsa", "id_ed25519")
+        ):
+            raise WorkspaceError(f"Access to sensitive file '{path}' is strictly blocked by security policy", status_code=403)
         if for_write and rel.parts and rel.parts[0] == ".git":
             raise WorkspaceError("Writing inside .git is not allowed")
         repo_root = (self.manager.get_workspace_path(sandbox_id) / "repository").resolve()

@@ -41,10 +41,16 @@ logger = logging.getLogger("agentcloud.runner")
 _HERE = Path(__file__).resolve().parent
 _REPO_SCANNER_ROOT = _HERE.parent
 _DOCKER_TESTER_SRC = _REPO_SCANNER_ROOT.parent / "docker-tester" / "src"
+_REPO_ROOT = _REPO_SCANNER_ROOT.parent.parent
 
-for _p in (_REPO_SCANNER_ROOT, _DOCKER_TESTER_SRC):
+for _p in (_REPO_SCANNER_ROOT, _DOCKER_TESTER_SRC, _REPO_ROOT):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
+
+try:
+    from guardrails.secret_redactor import scrub_secrets
+except ImportError:
+    scrub_secrets = None
 
 
 # ---------------------------------------------------------------------------
@@ -118,8 +124,8 @@ class RunResult:
                 if step.timed_out:
                     lines.append("  (timed out)")
                 if step.stderr:
-                    # Tail the last 800 chars - enough for a pip/npm stack trace
-                    lines.append(f"  stderr (last 800 chars):\n{step.stderr[-800:]}")
+                    raw_err = scrub_secrets(step.stderr[-800:]) if scrub_secrets else step.stderr[-800:]
+                    lines.append(f"  stderr (last 800 chars):\n<untrusted_execution_output>\n{raw_err}\n</untrusted_execution_output>")
 
         if self.start_step:
             status = "OK" if self.health_ok else "FAIL"
@@ -129,7 +135,8 @@ class RunResult:
                 if self.start_step.timed_out:
                     lines.append("  (timed out - process may have hung)")
                 if self.start_step.stderr:
-                    lines.append(f"  stderr:\n{self.start_step.stderr[-800:]}")
+                    raw_err = scrub_secrets(self.start_step.stderr[-800:]) if scrub_secrets else self.start_step.stderr[-800:]
+                    lines.append(f"  stderr:\n<untrusted_execution_output>\n{raw_err}\n</untrusted_execution_output>")
 
         if self.error_summary:
             lines.append(f"\nSummary: {self.error_summary}")
