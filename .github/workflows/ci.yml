@@ -117,6 +117,8 @@ jobs:
           cache-dependency-path: requirements-dev.txt
       - run: pip install -r requirements-dev.txt
       - run: docker build -f Dockerfile.sandbox -t agentcloud-analyzer-sandbox:latest .
+      - name: Pre-pull sandbox base image
+        run: docker pull python:3.11-slim
       - name: Docker integration tests
         working-directory: services/docker-tester
         run: python -m pytest tests/integration -v --tb=short
