@@ -81,7 +81,9 @@ def record_and_dispatch_alert(
     """Persist an AlertEvent and notify configured channels with cooldown deduplication."""
     now = time.monotonic()
     key = (target_id, resource)
-    if (now - _last_alert_at.get(key, 0.0)) < _ALERT_COOLDOWN_SECONDS:
+    last = _last_alert_at.get(key)
+    # monotonic() is relative to boot, so a missing entry must mean "never alerted" rather than 0.0
+    if last is not None and (now - last) < _ALERT_COOLDOWN_SECONDS:
         return None
     _last_alert_at[key] = now
 
